@@ -5,6 +5,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { apiOrigin, type Site, type Environment } from '@/lib/session';
 import { activateExtensionPanel, watchWidget } from '@/lib/review-panel';
+import { openExtensionPreview } from '@/lib/extension-preview';
 import { ReviewOverlay } from '@/components/review-overlay';
 import css from '@/entrypoints/popup/style.css?inline';
 import { isPageActive, subscribePageActivity } from '@reporty/shared';
@@ -33,10 +34,7 @@ export default defineContentScript({
       const active = activateExtensionPanel(host, data?.environment.id);
       root.render(active && data ? React.createElement(ToastProvider, { children: React.createElement(ReviewOverlay, {
         ...data, host,
-        onOpenDashboard: async () => {
-          const response = await browser.runtime.sendMessage({ type: 'REPORTY_PREVIEW', environmentId: data.environment.id });
-          if (!response?.ok) throw new Error(response?.error ?? 'Dashboard non disponibile.');
-        },
+        onOpenDashboard: () => openExtensionPreview(data.environment.id, message => browser.runtime.sendMessage(message)),
         onHiddenChange: async hidden => {
           const response = await browser.runtime.sendMessage({ type: 'REPORTY_VISIBILITY', environmentId: data.environment.id, hidden });
           if (!response?.ok) throw new Error(response?.error ?? 'Visibilità non aggiornata.');

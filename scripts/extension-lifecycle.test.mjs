@@ -3,8 +3,10 @@ import { runInNewContext } from 'node:vm';
 import { webcrypto } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { openExtensionPreview } from '../apps/extension/lib/extension-preview.ts';
 
-const source = await readFile(new URL('../apps/extension/.output/chrome-mv3/background.js', import.meta.url), 'utf8');
+const build = new URL('../apps/extension/.output/tests/chrome-mv3/', import.meta.url);
+const source = await readFile(new URL('background.js', build), 'utf8');
 const flush = async () => { for (let i = 0; i < 15; i++) await new Promise(resolve => setImmediate(resolve)); };
 function harness(kind = 'guest') {
   const events = {}, stored = {}, injections = [], messages = [], navigations = [];
@@ -105,7 +107,7 @@ for (const granted of [false, true]) test(`guest connection ${granted ? 'opens a
 });
 
 test('guest bridge browser bundle does not depend on the Node process global', async () => {
-  const bridge = await readFile(new URL('../apps/extension/.output/chrome-mv3/content-scripts/guest-bridge.js', import.meta.url), 'utf8');
+  const bridge = await readFile(new URL('content-scripts/guest-bridge.js', build), 'utf8');
   assert.doesNotMatch(bridge, /\bprocess\s*(?:\.|\[)/);
 });
 
@@ -381,4 +383,42 @@ test('dashboard opens from the trusted background with a one-time code only for 
   assert.equal(options.headers.Authorization, auth);
   assert.equal(options.credentials, 'omit');
   assert.deepEqual(JSON.parse(options.body), { environmentId: 'env' });
+});
+
+test('repeated previews use the connected extension session, including after reconnect', async () => {
+  const h = harness('member');
+  const origin = 'https://example.com';
+  const sender = { id: 'test', frameId: 0, url: origin + '/page', tab: { id: 1 } };
+  const send = message => new Promise(resolve => h.events.internal(message, sender, resolve));
+  const open = () => openExtensionPreview('env', send);
+  h.stored.sessionToken = 'a'.repeat(64);
+  h.stored.sites = { [origin]: { environmentId: 'env', position: 'bottom_right' } };
+  await open();
+  await open();
+  const disconnect = new Promise(resolve => h.events.internal({ type: 'REPORTY_DISCONNECT' }, popup, resolve));
+  await flush();
+  h.finishCleanup();
+  assert.equal((await disconnect).ok, true);
+  await assert.rejects(open(), /Accesso al sito non disponibile/);
+  assert.equal(h.navigations.length, 2);
+  h.stored.pendingConnection = { nonce: 'new', tabId: 1, expiresAt: Date.now() + 10000 };
+  const connected = await new Promise(resolve => h.events.external(
+    { type: 'REPORTY_CONNECT', nonce: 'new', code: 'second' },
+    { url: 'http://localhost:3000/extension/connect', tab: { id: 1 } }, resolve));
+  assert.equal(connected.ok, true);
+  await open();
+  assert.equal(h.navigations.length, 3);
+  assert.deepEqual(h.requests.filter(r => r.url.endsWith('/preview')).map(r => r.options.headers.Authorization),
+    ['a', 'a', 'c'].map(value => 'Bearer ' + value.repeat(64)));
+});
+
+test('a stale worker prompts an extension reload without retrying as a different reviewer', async () => {
+  const requests = [];
+  await assert.rejects(openExtensionPreview('env', async message => {
+    requests.push(message);
+    return { ok: false, error: 'Popup required' };
+  }), /Ricarica Reporty.*aggiorna il sito/);
+  assert.deepEqual(requests, [{ type: 'REPORTY_PREVIEW', environmentId: 'env' }]);
+  await assert.rejects(openExtensionPreview('env', async () => { throw Error('Extension context invalidated.'); }),
+    /Aggiorna la pagina/);
 });

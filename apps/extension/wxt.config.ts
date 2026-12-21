@@ -6,6 +6,8 @@ const apiMatch = `${api.protocol}//${api.hostname}/*`;
 
 // See https://wxt.dev/api/config.html
 export default defineConfig({
+  // Chrome can be running the unpacked production build in .output/chrome-mv3.
+  outDir: process.env.REPORTY_EXTENSION_TEST === '1' ? '.output/tests' : '.output',
   modules: ['@wxt-dev/module-react'],
   vite: () => ({
     plugins: [tailwindcss()],

@@ -22,7 +22,9 @@ Per installarlo:
 4. Premere **Carica estensione non pacchettizzata** e selezionare la cartella estratta contenente `manifest.json`.
 5. Aprire Reporty e premere **Collega**.
 
-Non selezionare direttamente lo ZIP e non eliminare la cartella estratta dopo l'installazione. Gli aggiornamenti sono manuali: estrarre la nuova versione nella stessa cartella e premere Ricarica nella pagina delle estensioni.
+Non selezionare direttamente lo ZIP e non eliminare la cartella estratta dopo l'installazione. Per aggiornare Reporty estrarre la nuova versione nella stessa cartella, premere **Ricarica** sulla scheda di Reporty in `chrome://extensions` o `edge://extensions` e aggiornare le pagine del sito già aperte.
+
+Se **Apri dashboard** mostra «Popup required», il pannello aggiornato può essere in comunicazione con la versione precedente dell’estensione. Seguire la stessa sequenza di ricaricamento. **Scollega** cambia la sessione e non aggiorna il codice in esecuzione.
 
 ## Preparazione locale
 
@@ -33,6 +35,8 @@ Non selezionare direttamente lo ZIP e non eliminare la cartella estratta dopo l'
 5. Aprire `chrome://extensions` oppure `edge://extensions`, abilitare Modalità sviluppatore e usare Carica estensione non pacchettizzata selezionando `apps/extension/.output/chrome-mv3`.
 
 Per lo sviluppo con aggiornamenti automatici: `npm run dev:extension` dalla root.
+
+`npm run test:extension` prepara una copia per localhost in `apps/extension/.output/tests/chrome-mv3` e lascia intatta la cartella caricata nel browser. Dopo una nuova build della cartella installata, ricaricare Reporty e poi il sito.
 
 ## Collegamento
 
