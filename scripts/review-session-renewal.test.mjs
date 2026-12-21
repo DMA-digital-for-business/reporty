@@ -39,9 +39,10 @@ test('extension preserves the credential on service failure but rejects revoked 
 function widget(error = null) {
   const calls = [], forwarded = [];
   const handler = async request => {forwarded.push({body:await request.json(),secret:request.headers.get('authorization')});return Response.json({success:true});};
-  const POST = new Function('createClient','validToken','reports','attachment','screenshot','identity',widgetSource+'\nreturn POST;')(
+  const POST = new Function('createClient','validToken','reports','attachment','screenshot','identity','createPreviewHandoff',widgetSource+'\nreturn POST;')(
     async()=>({rpc:async(name,args)=>{calls.push({name,args}); return {data:error?null:environmentId,error};}}),
     validToken,handler,handler,handler,handler,
+    async (secret,target,site) => {forwarded.push({secret,target,site});return Response.json({code:'handoff'});},
   );
   return {POST,calls,forwarded};
 }
@@ -56,6 +57,18 @@ test('widget renews and authorizes the stored token for its exact origin before 
     assert.equal(h.forwarded[0].body.environmentId,environmentId);
     assert.equal(h.forwarded[0].secret,`Bearer ${token}`);
   }
+});
+
+test('widget preview only uses the origin and environment authorized by session renewal', async () => {
+  const h = widget();
+  const input = {action:'preview', environmentId:'untrusted', origin:'https://other.example'};
+  const response = await h.POST(request(input));
+  assert.deepEqual(await response.json(), {code:'handoff'});
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(h.forwarded, [{secret:token, target:environmentId, site:origin}]);
+  const revoked = widget({code:'42501'});
+  assert.equal((await revoked.POST(request(input))).status, 403);
+  assert.deepEqual(revoked.forwarded, []);
 });
 
 test('widget service errors cannot cause a replacement unnamed session',async()=>{

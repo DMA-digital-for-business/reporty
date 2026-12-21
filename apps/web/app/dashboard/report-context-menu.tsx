@@ -9,7 +9,7 @@ import { PlaygroundContext } from './playground-trigger';
 const itemClass = 'flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm outline-none data-highlighted:bg-muted data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:size-4';
 
 export function ReportContextMenu({ report, url, disabled, onOpen, onCopyLink, onDelete, children }: {
-  report: Report; url: string; disabled: boolean; onOpen: () => void; onCopyLink: () => void; onDelete: () => void; children: ReactElement;
+  report: Report; url: string; disabled: boolean; onOpen: () => void; onCopyLink: () => void; onDelete?: () => void; children: ReactElement;
 }) {
   const trigger = useRef<HTMLDivElement>(null);
   const openPlayground = useContext(PlaygroundContext);
@@ -22,7 +22,7 @@ export function ReportContextMenu({ report, url, disabled, onOpen, onCopyLink, o
         <ContextMenu.Item className={itemClass} onClick={onCopyLink}><Share2 aria-hidden="true" />Copia link</ContextMenu.Item>
         {url !== '#' && !disabled ? <ContextMenu.LinkItem className={itemClass} href={url} target="_blank" rel="noopener noreferrer" closeOnClick><ExternalLink aria-hidden="true" />Visualizza sul sito web</ContextMenu.LinkItem> : <ContextMenu.Item className={itemClass} disabled><ExternalLink aria-hidden="true" />Visualizza sul sito web</ContextMenu.Item>}
         {openPlayground ? <ContextMenu.Item className={`${itemClass} hidden md:flex`} disabled={disabled || !openPlayground || url === '#'} onClick={() => { if (trigger.current) { openingDialog.current = true; openPlayground?.(report.environment_id, trigger.current, { id: report.id, url: report.context.url, pagePath: report.page_path }); } }}><MonitorPlay aria-hidden="true" />Apri in playground</ContextMenu.Item> : null}
-        {report.canEdit ? <><ContextMenu.Separator className="my-1 h-px bg-border" /><ContextMenu.Item className={`${itemClass} text-destructive`} disabled={disabled} onClick={() => { openingDialog.current = true; onDelete(); }}><Trash2 aria-hidden="true" />Elimina</ContextMenu.Item></> : null}
+        {report.canEdit && onDelete ? <><ContextMenu.Separator className="my-1 h-px bg-border" /><ContextMenu.Item className={`${itemClass} text-destructive`} disabled={disabled} onClick={() => { openingDialog.current = true; onDelete(); }}><Trash2 aria-hidden="true" />Elimina</ContextMenu.Item></> : null}
       </ContextMenu.Popup>
     </ContextMenu.Positioner></ContextMenu.Portal>
   </ContextMenu.Root>;

@@ -13,6 +13,9 @@ export async function handleAttachment(request: Request, secret: string | null) 
     const { data } = await supabase.auth.getClaims();
     if (!data?.claims || data.claims.is_anonymous) return Response.json({ error: 'Accesso richiesto.' }, { status: 401 });
   }
+  if (secret?.startsWith('preview:') && input.scope === 'report' && input.operation !== 'read') {
+    return Response.json({ error: 'Puoi solo scaricare i file della segnalazione.' }, { status: 403 });
+  }
   if (input.scope === 'report') return handleReportAttachment(input, secret, supabase);
   if (!['upload', 'read', 'remove'].includes(input.operation)) return Response.json({ error: 'Operazione non valida.' }, { status: 400 });
   let bytes: Buffer | undefined;

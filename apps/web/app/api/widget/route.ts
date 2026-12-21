@@ -1,3 +1,4 @@
+import { createPreviewHandoff } from '@/lib/dashboard-preview';
 import { createClient } from '@/lib/supabase/server';
 import { isUuid, validateName } from '@reporty/shared';
 import { widgetConfigOrigin, widgetOriginAllowed } from '@/lib/widget-origin';
@@ -51,6 +52,7 @@ export async function POST(request: Request) {
     if (error && error.code !== '42501') return cors(Response.json({error:'Servizio non disponibile. Riprova.'},{status:503}),origin);
     return cors(Response.json({error:'Segnalazioni disabilitate o accesso revocato.',code:'WIDGET_SESSION_INVALID'},{status:403}),origin);
   }
+  if (input.action === 'preview') return cors(await createPreviewHandoff(secret, environmentId, origin), origin);
   const body=input.action==='attachment' ? {...input.payload,environmentId} : {...input,environmentId};
   const forwarded=new Request(request.url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${secret}`},body:JSON.stringify(body)});
   return cors(await (input.action==='identity' ? identity(forwarded) : input.action==='screenshot' ? screenshot(forwarded) : input.action==='attachment' ? attachment(forwarded) : reports(forwarded)),origin);

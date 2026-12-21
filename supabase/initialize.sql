@@ -18,12 +18,12 @@ declare item record;
 begin
   for item in select p.oid::regprocedure::text as signature from pg_proc p
     join pg_namespace n on n.oid=p.pronamespace
-    where n.nspname='public' and p.proname in ('environment_pages','rename_environment_page','renew_extension_session','renew_widget_session','authorize_mcp_connection','revoke_mcp_connection','mcp_access_token_hook','mcp_current_connection','mcp_read','require_reviewer_name','reviewer_identity','attachment_operation','report_attachment_operation','notify_issue_reply','notification_operation','notification_page','notify_issue_status','list_project_participants','widget_config','widget_authorize','start_widget_session','add_environment_widget','create_project_with_production','is_platform_admin','can_read_project','can_manage_project','add_project_owner','create_member_invite','accept_member_invite','create_guest_invite','revoke_project_invite','list_project_members','preview_guest_invite','start_guest_session','get_guest_session','create_member_handoff','create_guest_handoff','redeem_extension_handoff','extension_context','revoke_extension_session','report_actor','report_operation','report_page','report_pins','report_text_sort','manage_project_member','platform_delete_resource','create_environment_guest_invite','preview_guest_review','save_project_review_link','create_environment_review_link','regenerate_environment_review_link')
+    where n.nspname='public' and p.proname in ('preview_actor','create_preview_handoff','redeem_preview_handoff','preview_context','environment_pages','rename_environment_page','renew_extension_session','renew_widget_session','authorize_mcp_connection','revoke_mcp_connection','mcp_access_token_hook','mcp_current_connection','mcp_read','require_reviewer_name','reviewer_identity','attachment_operation','report_attachment_operation','notify_issue_reply','notification_operation','notification_page','notify_issue_status','list_project_participants','widget_config','widget_authorize','start_widget_session','add_environment_widget','create_project_with_production','is_platform_admin','can_read_project','can_manage_project','add_project_owner','create_member_invite','accept_member_invite','create_guest_invite','revoke_project_invite','list_project_members','preview_guest_invite','start_guest_session','get_guest_session','create_member_handoff','create_guest_handoff','redeem_extension_handoff','extension_context','revoke_extension_session','report_actor','report_operation','report_page','report_pins','report_text_sort','manage_project_member','platform_delete_resource','create_environment_guest_invite','preview_guest_review','save_project_review_link','create_environment_review_link','regenerate_environment_review_link')
   loop execute format('drop function if exists %s cascade',item.signature); end loop;
 end;
 $$;
 
-drop table if exists public.mcp_sessions, public.mcp_connections, public.notifications, public.widget_sessions, public.environment_widgets, public.environment_review_links, public.project_review_links,
+drop table if exists public.dashboard_previews, public.mcp_sessions, public.mcp_connections, public.notifications, public.widget_sessions, public.environment_widgets, public.environment_review_links, public.project_review_links,
  public.extension_handoffs, public.extension_sessions, public.issue_attachments, public.comment_attachments, public.comments, public.issues,
  public.member_invites, public.guest_sessions, public.guest_invites,
  public.environments, public.project_members, public.projects, public.platform_admins cascade;
@@ -378,6 +378,7 @@ language plpgsql security definer set search_path='' as $$
 declare a jsonb; report public.issues; item public.issue_attachments; actor uuid; guest uuid;
 begin
   a := public.report_actor(secret,target); actor := (a->>'userId')::uuid; guest := (a->>'guestId')::uuid;
+  if a ? 'preview' and operation is distinct from 'read' then raise exception 'Preview files are read only' using errcode='42501'; end if;
   if operation is distinct from 'read' then perform public.require_reviewer_name(secret,target); end if;
   select * into report from public.issues where id=(payload->>'issueId')::uuid and environment_id=target for update;
   if report.id is null then raise exception 'Report unavailable' using errcode='42501'; end if;
@@ -430,6 +431,9 @@ language plpgsql security definer set search_path = '' as $$
 declare field_name text; anchor jsonb; dimensions jsonb; scroll_position jsonb; a jsonb; report public.issues; result jsonb; actor uuid; guest uuid; manager boolean; editable boolean; report_id uuid; text_body text; comment_uuid uuid; attachment_ids uuid[]; paths jsonb; screenshot_file text; screenshot_files text[];
 begin
   a := public.report_actor(secret,target); actor := (a->>'userId')::uuid; guest := (a->>'guestId')::uuid; manager := (a->>'manager')::boolean;
+  if a ? 'preview' and (operation is null or operation not in ('thread','edit','reply','status','priority')) then
+    raise exception 'Operation unavailable in preview' using errcode='42501';
+  end if;
   if operation is null or operation not in ('list','thread') then perform public.require_reviewer_name(secret,target); end if;
   if operation='list' then
     select coalesce(jsonb_agg(row_data order by row_data->>'created_at' desc),'[]'::jsonb) into result from (
@@ -794,6 +798,8 @@ begin
     actor := auth.uid();
     allowed := actor is not null and public.can_read_project(e.project_id);
     manager := public.can_manage_project(e.project_id);
+  elsif starts_with(secret,'preview:') then
+    return public.preview_actor(secret,target);
   elsif exists(select 1 from public.widget_sessions where token_hash=encode(sha256(convert_to(secret,'UTF8')),'hex')) then
     select origin into e.origin from public.widget_sessions where token_hash=encode(sha256(convert_to(secret,'UTF8')),'hex') and environment_id=target;
     perform public.widget_authorize(secret,e.origin);
@@ -960,7 +966,7 @@ declare a jsonb; project_scope boolean; page_size integer; page_offset integer; 
 begin
   a := public.report_actor(secret,target);
   project_scope := coalesce((payload->>'projectScope')::boolean,false);
-  if project_scope and (a->>'userId' is null or not coalesce((a->>'manager')::boolean,false)) then raise exception 'Not authorized' using errcode='42501'; end if;
+  if project_scope and (a ? 'preview' or a->>'userId' is null or not coalesce((a->>'manager')::boolean,false)) then raise exception 'Not authorized' using errcode='42501'; end if;
   page_size := coalesce((payload->>'limit')::integer,20);
   page_offset := coalesce((payload->>'offset')::integer,0);
   sort_field := coalesce(payload->'sort'->>'field','status');
@@ -1440,4 +1446,123 @@ $$;
 
 revoke all on function public.environment_pages(uuid),public.rename_environment_page(uuid,text,text) from public,anon,authenticated;
 grant execute on function public.environment_pages(uuid),public.rename_environment_page(uuid,text,text) to authenticated;
+
+-- A handoff is exchanged once. Neither the source token, the code nor the
+-- preview cookie is stored here. A new tab has its own id and cookie path.
+create table if not exists public.dashboard_previews (
+  id uuid primary key default gen_random_uuid(),
+  environment_id uuid not null,
+  project_id uuid not null,
+  foreign key (environment_id,project_id) references public.environments(id,project_id) on delete cascade,
+  extension_id uuid references public.extension_sessions(id) on delete cascade,
+  widget_hash text references public.widget_sessions(token_hash) on delete cascade,
+  check (num_nonnulls(extension_id,widget_hash)=1),
+  code_hash text unique,
+  token_hash text unique,
+  check (num_nonnulls(code_hash,token_hash)=1),
+  expires_at timestamptz not null default now()+interval '60 seconds'
+);
+create index if not exists dashboard_previews_expiry on public.dashboard_previews(expires_at);
+alter table public.dashboard_previews enable row level security;
+revoke all on public.dashboard_previews from public,anon,authenticated;
+
+create or replace function public.create_preview_handoff(secret text, target uuid, request_origin text, code_hash text)
+returns void language plpgsql security definer set search_path='' as $$
+declare parent_hash text; connection_id uuid; widget text; a jsonb;
+begin
+  if secret is null or secret !~ '^[0-9a-f]{64}$' or code_hash is null or code_hash !~ '^[0-9a-f]{64}$' then
+    raise exception 'Invalid handoff' using errcode='42501';
+  end if;
+  parent_hash := encode(sha256(convert_to(secret,'UTF8')),'hex');
+  if request_origin is null then
+    select s.id into connection_id from public.extension_sessions s where s.token_hash=parent_hash
+      and s.expires_at>now() and s.revoked_at is null;
+    if connection_id is null or exists(select 1 from public.widget_sessions w where w.token_hash=parent_hash) then
+      raise exception 'Invalid extension session' using errcode='42501';
+    end if;
+  else
+    if public.widget_authorize(secret,request_origin) is distinct from target then
+      raise exception 'Invalid widget session' using errcode='42501';
+    end if;
+    widget := parent_hash;
+  end if;
+  a := public.report_actor(secret,target);
+  perform public.require_reviewer_name(secret,target);
+  delete from public.dashboard_previews where expires_at<=now();
+  insert into public.dashboard_previews(environment_id,project_id,extension_id,widget_hash,code_hash)
+    values(target,(a->>'projectId')::uuid,connection_id,widget,code_hash);
+end;
+$$;
+
+-- Recheck the live parent on every read and write, including file requests.
+create or replace function public.preview_actor(secret text, target uuid)
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare result jsonb;
+begin
+  select jsonb_build_object('preview',true,'projectId',e.project_id,'origin',e.origin,
+    'userId',s.user_id,'guestId',g.id,'manager',s.user_id is not null or w.token_hash is not null)
+    into result
+  from public.dashboard_previews d
+  join public.environments e on e.id=d.environment_id and e.project_id=d.project_id
+  left join public.extension_sessions s on s.id=d.extension_id and s.revoked_at is null and s.expires_at>now()
+  left join auth.users u on u.id=s.user_id and not coalesce((to_jsonb(u)->>'is_anonymous')::boolean,false)
+  left join public.widget_sessions w on w.token_hash=d.widget_hash and w.environment_id=e.id and w.expires_at>now()
+    and (w.origin=e.origin or w.origin ~ '^https?://localhost(:[0-9]{1,5})?$')
+  left join public.environment_widgets config on config.environment_id=w.environment_id and config.enabled
+  left join public.guest_sessions g on g.id=coalesce(s.guest_session_id,w.guest_session_id)
+    and g.project_id=e.project_id and g.display_name is not null
+  left join public.guest_invites i on i.id=g.invite_id and i.project_id=e.project_id and i.revoked_at is null
+  where d.environment_id=target and d.expires_at>now()
+    and d.token_hash=encode(sha256(convert_to(secret,'UTF8')),'hex')
+    and (u.id is not null or (i.id is not null and (s.id is not null or config.enabled)));
+  if result is null then raise exception 'Preview unavailable' using errcode='42501'; end if;
+  return result;
+end;
+$$;
+
+create or replace function public.redeem_preview_handoff(code text, session_secret text)
+returns uuid language plpgsql security definer set search_path='' as $$
+declare tab public.dashboard_previews;
+begin
+  if session_secret is null or session_secret !~ '^[0-9a-f]{64}$' then
+    raise exception 'Invalid preview token' using errcode='42501';
+  end if;
+  update public.dashboard_previews d set code_hash=null, expires_at=now()+interval '1 day',
+    token_hash=encode(sha256(convert_to('preview:'||d.id::text||':'||session_secret,'UTF8')),'hex')
+  where d.code_hash=encode(sha256(convert_to(code,'UTF8')),'hex') and d.expires_at>now()
+  returning * into tab;
+  if tab.id is null then raise exception 'Invalid handoff' using errcode='42501'; end if;
+  perform public.preview_actor('preview:'||tab.id::text||':'||session_secret,tab.environment_id);
+  return tab.id;
+end;
+$$;
+
+create or replace function public.preview_context(secret text)
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare target uuid; result jsonb;
+begin
+  select environment_id into target from public.dashboard_previews
+    where token_hash=encode(sha256(convert_to(secret,'UTF8')),'hex');
+  perform public.preview_actor(secret,target);
+  -- Only authors and editors of reports in this environment belong in its filter.
+  with people as (
+    select author_id uid,guest_session_id gid from public.issues where environment_id=target
+    union select updated_by,updated_guest_session_id from public.issues where environment_id=target
+  ), participants as (
+    select 'user:'||u.id as key,'developer' as kind,u.email as name from people join auth.users u on u.id=people.uid
+    union all
+    select 'guest:'||g.id,'guest',g.display_name from people join public.guest_sessions g on g.id=people.gid where g.display_name is not null
+  )
+  select jsonb_build_object('projectId',p.id,'projectName',p.name,
+    'environment',jsonb_build_object('id',e.id,'name',e.name,'origin',e.origin),
+    'participants',coalesce((select jsonb_agg(to_jsonb(t) order by t.name,t.key) from participants t),'[]'::jsonb))
+  into result from public.environments e join public.projects p on p.id=e.project_id where e.id=target;
+  return result;
+end;
+$$;
+
+revoke all on function public.preview_actor(text,uuid),public.create_preview_handoff(text,uuid,text,text),
+  public.redeem_preview_handoff(text,text),public.preview_context(text) from public,anon,authenticated;
+grant execute on function public.create_preview_handoff(text,uuid,text,text),
+  public.redeem_preview_handoff(text,text),public.preview_context(text) to anon,authenticated;
 commit;

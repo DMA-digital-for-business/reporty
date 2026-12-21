@@ -1,5 +1,8 @@
 'use server';
 
+import { redirect } from 'next/navigation';
+import { previewSecret } from '@/lib/dashboard-preview';
+import { createClient } from '@/lib/supabase/server';
 import { revalidatePath } from 'next/cache';
 import { bulkReportRequestSchema, isUuid, reportPageSchema, reportScreenshotPaths, type ReportPage, type ReportSelection } from '@reporty/shared';
 import type { PlaygroundReportDetail } from '@/lib/playground-report-cache';
@@ -7,24 +10,32 @@ import { requireUser } from '@/lib/auth';
 import { executeBulkReports } from '@/lib/bulk-reports';
 import { removeStoredFiles } from '@/lib/supabase/storage';
 
-export async function mutateReport(environmentId: string, operation: string, payload: { id: string; body?: string; status?: string; priority?: string; replyId?: string; attachments?: string[] }, refreshDashboard = true) {
-  const { supabase } = await requireUser();
+async function reportAccess(previewId?: string) {
+  if (previewId === undefined) return { supabase: (await requireUser()).supabase, secret: null };
+  const secret = await previewSecret(previewId);
+  if (!secret) redirect('/preview');
+  return { supabase: await createClient(), secret };
+}
+
+export async function mutateReport(environmentId: string, operation: string, payload: { id: string; body?: string; status?: string; priority?: string; replyId?: string; attachments?: string[] }, refreshDashboard = true, previewId?: string) {
+  const { supabase, secret } = await reportAccess(previewId);
+  if (secret && operation === 'delete') return { error: 'Eliminazione non consentita in anteprima.' };
   if (!isUuid(environmentId) || !isUuid(payload.id) || !['reply', 'edit', 'status', 'priority', 'delete'].includes(operation)) return { error: 'Dati non validi.' };
-  const { data, error } = await supabase.rpc('report_operation', { secret: null, target: environmentId, operation, payload });
+  const { data, error } = await supabase.rpc('report_operation', { secret, target: environmentId, operation, payload });
   if (error) return { error: 'Operazione non riuscita. Verifica i permessi e riprova.' };
   let warning: string | undefined;
   if (operation === 'delete') {
     try { await removeStoredFiles([...reportScreenshotPaths(data ?? {}),...(data?.attachment_paths ?? [])]); } catch { warning = 'Segnalazione eliminata; pulizia dei file incompleta.'; }
   }
   // Kanban confirms status/priority in its local cache and reloads only its data.
-  if (refreshDashboard !== false || !['status', 'priority'].includes(operation)) revalidatePath('/dashboard');
+  if (!secret && (refreshDashboard !== false || !['status', 'priority'].includes(operation))) revalidatePath('/dashboard');
   return { success: true, warning };
 }
 
-export async function getReportThread(environmentId: string, id: string) {
-  const { supabase } = await requireUser();
+export async function getReportThread(environmentId: string, id: string, previewId?: string) {
+  const { supabase, secret } = await reportAccess(previewId);
   if (!isUuid(environmentId) || !isUuid(id)) return { error: 'Dati non validi.' };
-  const { data, error } = await supabase.rpc('report_operation', { secret: null, target: environmentId, operation: 'thread', payload: { id } });
+  const { data, error } = await supabase.rpc('report_operation', { secret, target: environmentId, operation: 'thread', payload: { id } });
   return error ? { error: 'Segnalazione non disponibile.' } : { data };
 }
 
@@ -47,33 +58,34 @@ export async function getPlaygroundReport(environmentId: string, pagePath: strin
   return { data: { report: { ...report, attachments: thread.data.issue.attachments ?? [] }, comments: thread.data.comments } };
 }
 
-export async function mutateReportsBulk(input: unknown) {
-  const { supabase } = await requireUser();
+export async function mutateReportsBulk(input: unknown, previewId?: string) {
+  const { supabase, secret } = await reportAccess(previewId);
   const parsed = bulkReportRequestSchema.safeParse(input);
   if (!parsed.success) return { error: 'Dati non validi per le azioni in blocco.' };
   const request = parsed.data;
+  if (secret && request.operation === 'delete') return { error: 'Eliminazione non consentita in anteprima.' };
   const projects = new Set<string>();
   const result = await executeBulkReports(request, async (target, payload) => {
-    const response = await supabase.rpc('report_operation', { secret: null, target: target.environmentId, operation: request.operation, payload });
+    const response = await supabase.rpc('report_operation', { secret, target: target.environmentId, operation: request.operation, payload });
     if (!response.error && response.data?.project_id) projects.add(response.data.project_id);
     return response;
   }, async path => {
     await removeStoredFiles([path]);
   });
-  if (result.succeeded.length) {
+  if (!secret && result.succeeded.length) {
     revalidatePath('/dashboard');
     for (const id of projects) revalidatePath(`/dashboard/projects/${id}`);
   }
   return { data: result };
 }
 
-export async function getReportPage(environmentId: string, input: unknown): Promise<ReportPage> {
-  return (await getReportPages(environmentId, [input]))[0];
+export async function getReportPage(environmentId: string, input: unknown, previewId?: string): Promise<ReportPage> {
+  return (await getReportPages(environmentId, [input], previewId))[0];
 }
 
 /** Parallel reads inside one action avoid sequential client-side action dispatch. */
-export async function getReportPages(environmentId: string, inputs: unknown[]): Promise<ReportPage[]> {
-  const { supabase } = await requireUser();
+export async function getReportPages(environmentId: string, inputs: unknown[], previewId?: string): Promise<ReportPage[]> {
+  const { supabase, secret } = await reportAccess(previewId);
   if (!isUuid(environmentId) || !Array.isArray(inputs) || !inputs.length || inputs.length > 100) throw new Error('Dati di paginazione non validi.');
   const queries = inputs.map(input => {
     const parsed = reportPageSchema.safeParse(input);
@@ -81,13 +93,14 @@ export async function getReportPages(environmentId: string, inputs: unknown[]): 
     return parsed.data;
   });
   return Promise.all(queries.map(async query => {
-    const { data, error } = await supabase.rpc('report_page', { secret: null, target: environmentId, payload: { ...query, projectScope: true } });
+    const { data, error } = await supabase.rpc('report_page', { secret, target: environmentId, payload: { ...query, projectScope: secret === null } });
+    if (secret && error?.code === '42501') redirect('/preview');
     if (error) throw new Error('Caricamento segnalazioni non riuscito. Verifica che report_pagination.sql sia applicato e riprova.');
     return data as ReportPage;
   }));
 }
 
-export async function getReportSelection(environmentId: string, input: unknown): Promise<ReportSelection[]> {
-  const page = await getReportPage(environmentId, { ...reportPageSchema.parse(input), selectionOnly: true });
+export async function getReportSelection(environmentId: string, input: unknown, previewId?: string): Promise<ReportSelection[]> {
+  const page = await getReportPage(environmentId, { ...reportPageSchema.parse(input), selectionOnly: true }, previewId);
   return page.reports;
 }

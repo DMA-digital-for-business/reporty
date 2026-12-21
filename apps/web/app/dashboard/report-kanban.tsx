@@ -45,7 +45,8 @@ function InfiniteColumn({ children, total, visible, loading, failed, onLoadMore 
   </div>;
 }
 
-export function ReportKanban({ reports, columns: feeds, environments, busy, onOpen, onMove, renderContextMenu }: {
+export function ReportKanban({ compact = false, reports, columns: feeds, environments, busy, onOpen, onMove, renderContextMenu }: {
+  compact?: boolean;
   renderContextMenu: (report: Report, card: React.ReactElement) => React.ReactNode;
   reports: Report[];
   columns: Record<Status, ColumnFeed>;
@@ -68,7 +69,7 @@ export function ReportKanban({ reports, columns: feeds, environments, busy, onOp
     clickResetTimer.current = setTimeout(() => { suppressClick.current = false; clickResetTimer.current = null; }, 0);
   }
   return <div className="space-y-3">
-    <div className="grid grid-cols-4 items-start gap-4 overflow-x-auto pb-3" style={{ gridTemplateColumns: 'repeat(4, minmax(300px, 1fr))' }}>
+    <div className="grid grid-cols-4 items-start gap-4 overflow-x-auto pb-3" style={{ gridTemplateColumns: `repeat(4, minmax(${compact ? 264 : 300}px, 1fr))` }}>
       {columns.map(column => {
         const items = reports.filter(report => report.status === column.value);
         return <section key={column.value} aria-label={`${column.label}: ${feeds[column.value].total} segnalazioni`} className={`min-w-0 rounded-xl border bg-muted/40 dark:bg-neutral-950 transition-colors ${target === column.value ? 'border-primary bg-primary/5 dark:bg-primary/10 ring-2 ring-primary/20' : 'border-border'}`}

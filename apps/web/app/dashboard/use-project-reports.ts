@@ -5,11 +5,11 @@ import { useMemo } from 'react';
 import { createReportPageBatch } from '@/lib/report-page-batch';
 import { getReportPage, getReportPages } from './report-actions';
 
-export function useProjectReports(environmentId: string | undefined, query: ReportPageQuery, view: 'list' | 'kanban', revision: unknown, onError: (message: string) => void) {
+export function useProjectReports(environmentId: string | undefined, query: ReportPageQuery, view: 'list' | 'kanban', revision: unknown, onError: (message: string) => void, previewId?: string) {
   const loadColumns = useMemo(() => createReportPageBatch(inputs => environmentId
-    ? getReportPages(environmentId, inputs)
-    : Promise.resolve(inputs.map(() => ({ reports: [], total: 0, projectTotal: 0, pages: [] })))), [environmentId]);
-  const load = (input: ReportPageQuery) => environmentId ? getReportPage(environmentId, input) : Promise.resolve({ reports: [], total: 0, projectTotal: 0, pages: [] });
+    ? getReportPages(environmentId, inputs, previewId)
+    : Promise.resolve(inputs.map(() => ({ reports: [], total: 0, projectTotal: 0, pages: [] })))), [environmentId, previewId]);
+  const load = (input: ReportPageQuery) => environmentId ? getReportPage(environmentId, input, previewId) : Promise.resolve({ reports: [], total: 0, projectTotal: 0, pages: [] });
   const options = { scope: environmentId ?? '', revision, onError };
   const list = useReportPage(query, load, { ...options, enabled: view === 'list' });
   const columns = {

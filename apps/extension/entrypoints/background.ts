@@ -135,7 +135,7 @@ export default defineBackground(() => {
         await browser.storage.local.set({ [`pendingConnection:${sender.tab.id}`]: { nonce, tabId: sender.tab.id, expiresAt: Date.now() + 120000 } });
         return sendResponse({ ok: true, data: { nonce, extensionId: browser.runtime.id } });
       }
-      if (['REPORTY_REPORT', 'REPORTY_SCREENSHOT', 'REPORTY_ATTACHMENT', 'REPORTY_POSITION', 'REPORTY_VISIBILITY', 'REPORTY_IDENTITY'].includes(message?.type)) {
+      if (['REPORTY_REPORT', 'REPORTY_SCREENSHOT', 'REPORTY_ATTACHMENT', 'REPORTY_POSITION', 'REPORTY_VISIBILITY', 'REPORTY_IDENTITY', 'REPORTY_PREVIEW'].includes(message?.type)) {
         if (sender.frameId !== 0 || !sender.tab?.id || !sender.url) throw new Error('Pagina non valida.');
         const tab = await browser.tabs.get(sender.tab.id);
         if (!tab.url || new URL(tab.url).origin !== new URL(sender.url).origin) throw new Error('Pagina cambiata.');
@@ -145,6 +145,23 @@ export default defineBackground(() => {
         const sessionToken = await getSessionToken(origin);
         const context = sessionToken ? await getContext(origin, sessionToken) : null;
         if (!site || !context?.environments.some(item => item.id === site.environmentId && item.origin === origin)) throw new Error('Accesso al sito non disponibile.');
+        if (message.type === 'REPORTY_PREVIEW') {
+          if (message.environmentId !== site.environmentId || (context.kind === 'guest' && !context.displayName?.trim())) {
+            throw new Error('Accesso alla dashboard non disponibile.');
+          }
+          const response = await fetch(`${apiOrigin}/api/extension/preview`, {
+            method: 'POST', credentials: 'omit', signal: AbortSignal.timeout(10000),
+            headers: { Authorization: `Bearer ${sessionToken}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ environmentId: site.environmentId }),
+          });
+          const result = await response.json();
+          if (!response.ok || typeof result.code !== 'string' || !/^[0-9a-f]{64}$/.test(result.code)) {
+            throw new Error(result.error ?? 'Dashboard non disponibile.');
+          }
+          // No credential, including the one-time code, goes to the content script.
+          await browser.tabs.create({ url: `${apiOrigin}/preview#${result.code}` });
+          return sendResponse({ ok: true });
+        }
         if (message.type === 'REPORTY_VISIBILITY') {
           if (message.environmentId !== site.environmentId) throw new Error('Ambiente cambiato.');
           if (typeof message.hidden !== 'boolean') throw new Error('Visibilità non valida.');

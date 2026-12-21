@@ -8,6 +8,16 @@ Monorepo npm workspaces per segnalare fix su siti e app web.
 - `packages/shared`: tipi e identificazione delle pagine condivisi.
 - `supabase`: destinazione delle migrazioni database.
 
+## Anteprima dashboard da widget ed estensione
+
+Nella modale, **Apri dashboard** compare accanto alla campanella quando la sessione ha già un nome. Il nome viene salvato alla prima creazione, risposta o modifica. Per gli sviluppatori collegati all’estensione vale l’identità Google esistente.
+
+Il pulsante apre `/preview` in una nuova scheda senza chiedere il login. La vista raccoglie le segnalazioni di tutte le pagine del solo ambiente corrente, senza sidebar o navigazione verso altri progetti. In **Tabella** e **Kanban** sono disponibili ricerca, filtri, dettagli, screenshot, download, risposte con allegati e modifiche di stato e priorità. La tabella permette anche modifiche in blocco. Solo widget e sviluppatori possono modificare la descrizione. Nessuno può creare o eliminare segnalazioni dall’anteprima.
+
+Il codice di apertura è monouso e scade dopo 60 secondi. L’indirizzo finale e i link copiati ai dettagli funzionano solo con la sessione di anteprima nello stesso browser. L’accesso dura al massimo 24 ore e richiede che la sessione di origine sia ancora valida. Per riaprire l’anteprima usare di nuovo il pulsante.
+
+Prima del rilascio, su un database già aggiornato, applicare [dashboard_preview.sql](supabase/dashboard_preview.sql) seguendo le [istruzioni Supabase](supabase/README.md). Distribuire la build web che include API e widget, ricaricare il sito e aggiornare l’estensione con lo [ZIP di produzione](downloads/reporty-chrome.zip) estratto.
+
 ## Sito vetrina
 
 L’app indipendente `apps/landing` ospita il sito vetrina di Reporty con demo direttamente sulla landing, funzionalità, FAQ e listino proposto. La demo riusa **lo stesso `ReviewOverlay` e gli stessi stili di estensione e widget**, compilati in un bundle locale da `scripts/build-landing-demo.mjs` prima di sviluppo e build. Il bundle generato in `apps/landing/public/demo` è ignorato da Git. Il floating +, la selezione di elemento/pin libero, i pin espandibili, il form, la modale di lista/dettaglio, i filtri, le impostazioni e il tema sono quelli del prodotto. Nella demo il dettaglio si apre automaticamente dopo l’invio.
@@ -81,7 +91,7 @@ Per applicare gli aggiornamenti alle installazioni esistenti servono `npm ci`, i
 - Ogni progetto comprende più ambienti con origini esplicite (produzione, staging, localhost). Le segnalazioni sono separate per ambiente.
 - I membri assegnati possono vedere, commentare e cambiare stato delle segnalazioni. Autore e amministratore possono modificarle o eliminarle.
 - Stati: aperta, in lavorazione, risolta.
-- Il team usa sia dashboard sia estensione. I revisori ospiti (Designer e clienti) installano l’estensione e accedono tramite link riutilizzabili fino a revoca, senza registrazione e senza nome per la consultazione. Il nome viene chiesto alla prima creazione, risposta o modifica di stato/priorità e ricordato nella sessione. Vedono le segnalazioni del progetto senza accedere alla dashboard; non modificano il testo né eliminano segnalazioni.
+- Il team usa sia dashboard sia estensione. I revisori ospiti (Designer e clienti) installano l’estensione e accedono tramite link riutilizzabili fino a revoca, senza registrazione e senza nome per la consultazione. Il nome viene chiesto alla prima creazione, risposta o modifica di stato/priorità e ricordato nella sessione. Vedono le segnalazioni del progetto senza accedere alla dashboard completa. Non modificano il testo né eliminano segnalazioni.
 - Abilitazione esplicita dell'estensione per sito; pulsante flottante con posizione personalizzabile.
 - Creazione tramite selezione elemento o pin libero; screenshot automatico dell'area visibile con anteprima e rimozione prima dell'invio.
 - In estensione e widget, i pin mantengono l'iniziale dell'autore e usano il colore della priorità (Alta rossa, Media ambra, Bassa grigia); un piccolo badge circolare in alto a sinistra mostra l'icona dello stato. Per applicare la modifica, distribuire la build web con il widget aggiornato e ricostruire e ricaricare l'estensione; non servono aggiornamenti del database.
@@ -133,7 +143,7 @@ Per inizializzare o ricostruire il database usare **`supabase/initialize.sql`**.
 
 ### Script per i siti in gestione
 
-La dashboard include il widget Reporty nel layout globale, con chiave pubblica `54dadc65-faee-44d8-a633-301668ffe30b` e loader di produzione, per segnalare problemi su Reporty stesso. Lo script viene caricato una sola volta dopo l’idratazione; la visibilità segue il toggle dell’ambiente associato e il controllo dell’origine. Per rendere disponibile l’integrazione occorre distribuire la build web aggiornata.
+La dashboard include il widget Reporty nel layout globale, tranne nelle pagine di anteprima, con chiave pubblica `54dadc65-faee-44d8-a633-301668ffe30b` e loader di produzione, per segnalare problemi su Reporty stesso. Lo script viene caricato una sola volta dopo l’idratazione; la visibilità segue il toggle dell’ambiente associato e il controllo dell’origine. Per rendere disponibile l’integrazione occorre distribuire la build web aggiornata.
 
 Il controllo configurazione del widget accetta anche le GET dalla stessa origine senza header `Origin`, usando l’origine dell’URL API solo quando il browser invia `Sec-Fetch-Site: same-origin`. Resta obbligatoria la corrispondenza con l’origine dell’ambiente (o l’eccezione localhost); un `Origin` presente non viene sostituito. La correzione del 403 sulla dashboard richiede il deploy web, senza aggiornamenti al database o all’estensione.
 
@@ -295,7 +305,7 @@ Sotto gli screenshot, **Allega file** permette di selezionare fino a 5 file, cia
 
 I file sono elencati e scaricabili nel dettaglio di dashboard, drawer del playground, estensione e widget. Tutti i formati generici vengono serviti come download, con MIME `application/octet-stream`, senza eseguire HTML o SVG nel contesto dell’applicazione. Gli allegati delle risposte mantengono il precedente limite di 2,5 MB e il proprio bucket.
 
-**Aggiornamento del database:** applicare manualmente il solo `supabase/update_reports.sql` per tutte le modifiche recenti, poi distribuire dashboard/API/widget e ricostruire e ricaricare l’estensione. La migrazione è incrementale, transazionale e rieseguibile: aggiunge tabella, RPC e bucket senza eliminare account, progetti, segnalazioni, screenshot o allegati precedenti. Non eseguire il reset. Verificare in Supabase che il limite globale Storage consenta almeno 5 MB. Per il widget, eventuali CSP `connect-src` devono consentire anche l’hostname Storage diretto del progetto (`https://<project-ref>.storage.supabase.co`).
+**Aggiornamento del database:** applicare manualmente `supabase/update_reports.sql` per gli allegati, poi distribuire dashboard/API/widget e ricostruire e ricaricare l’estensione. La migrazione è incrementale, transazionale e rieseguibile: aggiunge tabella, RPC e bucket senza eliminare account, progetti, segnalazioni, screenshot o allegati precedenti. Non eseguire il reset. Verificare in Supabase che il limite globale Storage consenta almeno 5 MB. Per il widget, eventuali CSP `connect-src` devono consentire anche l’hostname Storage diretto del progetto (`https://<project-ref>.storage.supabase.co`).
 
 **Rischi e limiti:** il piano Free offre 1 GB di Storage totale, condiviso con screenshot e altri allegati: pochi file grandi possono saturarlo. Gli upload usano token Supabase firmati, validi fino a 2 ore e limitati a un solo oggetto, senza overwrite e senza permessi di lettura. La revoca della sessione o la disattivazione del widget bloccano la conferma e le nuove letture nell’applicazione; un token di upload già emesso può restare valido fino alla scadenza. I download usano URL firmati di 60 secondi. Le pulizie sono best effort e gli errori vengono segnalati; monitorare la quota nella pagina Audit. Nessuna migrazione remota o pubblicazione viene eseguita automaticamente.
 

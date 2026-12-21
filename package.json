@@ -27,14 +27,16 @@
     "build:landing": "npm run build --workspace=@reporty/landing"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.5.8",
-    "@tailwindcss/vite": "^4.3.3",
-    "vite": "^8.3.6"
+    "@electric-sql/pglite": "^0.6.3",
+    "@tailwindcss/vite": "^4.3.5",
+    "vite": "^8.4.5"
   },
   "overrides": {
-    "minimatch@>=7 <11": "^11.0.4",
-    "wxt": {
-      "web-ext": "^10.8.0"
+    "cheerio-select@2": {
+      "css-what": "^8.1.0"
+    },
+    "multimatch@8": {
+      "minimatch": "^11.0.20"
     }
   }
 }

@@ -108,7 +108,7 @@ function Widget() {
     return () => { disposed = true; controller.abort(); };
   }, [config?.enabled, token, sessionAttempt, pageActive]);
   async function transport(message:Record<string,unknown>) {
-    const response=await fetch(`${api}/api/widget`,{method:'POST',credentials:'omit',headers:{'Content-Type':'application/json',Authorization:`Bearer ${token}`},body:JSON.stringify({...message,action:message.type==='REPORTY_IDENTITY'?'identity':message.type==='REPORTY_SCREENSHOT'?'screenshot':message.type==='REPORTY_ATTACHMENT'?'attachment':'reports'})});
+    const response=await fetch(`${api}/api/widget`,{method:'POST',credentials:'omit',headers:{'Content-Type':'application/json',Authorization:`Bearer ${token}`},body:JSON.stringify({...message,action:message.type==='REPORTY_PREVIEW'?'preview':message.type==='REPORTY_IDENTITY'?'identity':message.type==='REPORTY_SCREENSHOT'?'screenshot':message.type==='REPORTY_ATTACHMENT'?'attachment':'reports'})});
     const result=await response.json();
     if(!response.ok){
       if(response.status===401 || result.code==='WIDGET_SESSION_INVALID'){setToken('');saveToken('');}
@@ -116,8 +116,22 @@ function Widget() {
     }
     return result;
   }
+  async function openDashboard() {
+    // Open synchronously during the click, before the handoff request can lose user activation.
+    const tab = window.open('about:blank', '_blank');
+    if (!tab) throw new Error('Consenti l’apertura di nuove schede per aprire la dashboard.');
+    tab.opener = null;
+    try {
+      const { code } = await transport({ type: 'REPORTY_PREVIEW' });
+      if (typeof code !== 'string' || !/^[0-9a-f]{64}$/.test(code)) throw new Error('Dashboard non disponibile.');
+      tab.location.replace(`${api}/preview#${code}`);
+    } catch (error) {
+      tab.close();
+      throw error;
+    }
+  }
   if(!config?.enabled)return null;
-  if(token)return <ReviewOverlay host={host} site={{environmentId:config.environment.id,position,hidden}} onHiddenChange={changeHidden} onPositionChange={changePosition} environment={config.environment} transport={transport} logoUrl={`${api}/brand/reporty-symbol.svg`} requestedReport={requestedReport} reportsRevision={reportsRevision} pinSelection={pinSelection} onOpenReport={playground?.openReport} captureScreenshot={playground?.captureScreenshot} />;
+  if(token)return <ReviewOverlay host={host} site={{environmentId:config.environment.id,position,hidden}} onHiddenChange={changeHidden} onPositionChange={changePosition} environment={config.environment} transport={transport} onOpenDashboard={openDashboard} logoUrl={`${api}/brand/reporty-symbol.svg`} requestedReport={requestedReport} reportsRevision={reportsRevision} pinSelection={pinSelection} onOpenReport={playground?.openReport} captureScreenshot={playground?.captureScreenshot} />;
   const top = position.startsWith('top'), left = position.endsWith('left');
   return <div role={sessionStarting ? 'status' : undefined} aria-label={sessionStarting ? 'Caricamento pannello segnalazioni' : undefined} style={{ [top ? 'top' : 'bottom']: 24, [left ? 'left' : 'right']: 24 }} className="pointer-events-auto fixed flex items-center gap-1 rounded-full border bg-background p-1.5 shadow-xl">{sessionStarting ? <><Skeleton className="size-9 rounded-lg" /><Skeleton className="size-10 rounded-full" /></> : <Button size="icon" variant="ghost" aria-label="Riprova ad aprire le segnalazioni" onClick={() => setSessionAttempt(value => value + 1)}><Menu className="size-5" /></Button>}</div>;
 }

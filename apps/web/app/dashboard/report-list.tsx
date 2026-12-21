@@ -49,8 +49,9 @@ import { createReportMoveQueue } from '@/lib/report-move-queue';
 import { CreateReport } from './create-report';
 
 const labels = { open: 'Aperta', in_progress: 'In lavorazione', validation: 'Validazione', resolved: 'Chiusa' };
-export function ReportList({ projectId, initialView, environments, participants, initialReportId }: { projectId: string; initialView: 'list' | 'kanban'; initialReportId?: string; participants: ProjectParticipant[]; environments: { id: string; name: string; origin: string }[] }) {
+export function ReportList({ previewId, projectId, initialView, environments, participants, initialReportId }: { previewId?: string; projectId: string; initialView: 'list' | 'kanban'; initialReportId?: string; participants: ProjectParticipant[]; environments: { id: string; name: string; origin: string }[] }) {
   const router = useRouter();
+  const previewPath = previewId ? `/preview/${previewId}` : null;
   const openPlayground = useContext(PlaygroundContext);
   const [bulkSelection, setBulkSelection] = useState<{ scope: string; targets: ReportSelection[] }>({ scope: '', targets: [] });
   const [bulkProgress, setBulkProgress] = useState<BulkReportProgress | null>(null);
@@ -81,7 +82,7 @@ export function ReportList({ projectId, initialView, environments, participants,
   function setView(next: 'list' | 'kanban') {
     setDesktopView(next);
     startSaveView(async () => {
-      try { await saveReportView(projectId, next); }
+      try { await saveReportView(projectId, next, previewId); }
       catch { toast.add({ title: 'Preferenza non salvata', description: 'La vista è cambiata, ma non è stato possibile salvarla per la prossima visita.', type: 'error' }); }
     });
   }
@@ -94,7 +95,7 @@ export function ReportList({ projectId, initialView, environments, participants,
   const filterKey = JSON.stringify([environments[0]?.id, view, search, filter, priority, environment, page, users, order]);
   const [pageSelection, setPageSelection] = useState({ key: filterKey, page: 1 });
   const pageNumber = pageSelection.key === filterKey ? pageSelection.page : 1;
-  const feed = useProjectReports(environments[0]?.id, { offset: (pageNumber - 1) * REPORT_PAGE_SIZE, limit: REPORT_PAGE_SIZE, search, statuses: view === 'list' ? filter as Report['status'][] : [], priorities: priority as Report['priority'][], environments: environment, pages: page, users, sort: order }, view, environments, message => toast.add({ title: 'Caricamento non riuscito', description: message, type: 'error' }));
+  const feed = useProjectReports(environments[0]?.id, { offset: (pageNumber - 1) * REPORT_PAGE_SIZE, limit: REPORT_PAGE_SIZE, search, statuses: view === 'list' ? filter as Report['status'][] : [], priorities: priority as Report['priority'][], environments: environment, pages: page, users, sort: order }, view, environments, message => toast.add({ title: 'Caricamento non riuscito', description: message, type: 'error' }), previewId);
   const updateProjectReportCount = useContext(ProjectReportCountContext);
   useEffect(() => {
     if (!feed.loading && !feed.failed) updateProjectReportCount?.(feed.projectTotal);
@@ -139,13 +140,14 @@ export function ReportList({ projectId, initialView, environments, participants,
     if (!environments[0] || selectionLock.current) return;
     selectionLock.current = true; setSelectingAll(true);
     try {
-      const targets = await getReportSelection(environments[0].id, { search, statuses: filter, priorities: priority, environments: environment, pages: page, users });
+      const targets = await getReportSelection(environments[0].id, { search, statuses: filter, priorities: priority, environments: environment, pages: page, users }, previewId);
       setBulkSelection(previous => previous.scope === bulkScope ? { scope: bulkScope, targets } : previous);
     } catch { toast.add({ title: 'Selezione non riuscita', type: 'error' }); }
     finally { selectionLock.current = false; setSelectingAll(false); }
   }
   async function applyBulk(action: BulkReportAction) {
     const operation = action.operation;
+    if (previewId && operation === 'delete') return;
     if (view !== 'list' || bulkLock.current || bulkDisabled || !selectedReports.length) return;
     const targets = selectedReports.map(report => ({ id: report.id, environmentId: report.environment_id }));
     const succeeded = new Set<string>();
@@ -155,7 +157,7 @@ export function ReportList({ projectId, initialView, environments, participants,
     try {
       for (let start = 0; start < targets.length; start += 25) {
         const batch = targets.slice(start,start + 25);
-        const result = await applyBulkReportBatch(batch, action, mutateReportsBulk);
+        const result = await applyBulkReportBatch(batch, action, request => mutateReportsBulk(request, previewId));
         result.succeeded.forEach(id => succeeded.add(id));
         storageWarnings += result.storageWarnings.length;
         setBulkProgress({ completed: Math.min(start + batch.length, targets.length), total: targets.length, operation });
@@ -187,25 +189,25 @@ export function ReportList({ projectId, initialView, environments, participants,
   const filterGroups: ReportFilterGroup[] = [
     ...(view === 'list' ? [{ label: 'Stato', options: Object.entries(labels).map(([value, label]) => ({ value, label })), selected: filter, onChange: setFilter }] : []),
     { label: 'Priorità', options: (['high', 'medium', 'low'] as const).map(value => ({ value, label: priorityLabels[value] })), selected: priority, onChange: setPriority },
-    { label: 'Ambienti', options: environments.map(item => ({ value: item.id, label: item.name })), selected: environment, onChange: values => { setEnvironment(values); setPage([]); } },
+    ...(!previewId ? [{ label: 'Ambienti', options: environments.map(item => ({ value: item.id, label: item.name })), selected: environment, onChange: (values: string[]) => { setEnvironment(values); setPage([]); } }] : []),
     { label: 'Pagine', searchable: true, options: pages.map(path => ({ value: path, label: path })), selected: page, onChange: setPage },
     { label: 'Utente', searchable: true, options: participants.map(person => ({ value: person.key, label: `${person.name} · ${person.kind === 'guest' ? 'Guest' : 'Sviluppatore'}` })), selected: users, onChange: setUsers },
   ];
   async function loadThread(environmentId: string, id: string) {
     setThreadLoading(true);
-    try { return await getReportThread(environmentId, id); } finally { setThreadLoading(false); }
+    try { return await getReportThread(environmentId, id, previewId); } finally { setThreadLoading(false); }
   }
   async function run(work: () => Promise<void>) { setBusy(true); try { await work(); } catch (error) { toast.add({ title: 'Operazione non riuscita', description: error instanceof Error ? error.message : 'Riprova.', type: 'error' }); } finally { setBusy(false); } }
   async function mutate(operation: string, payload: { body?: string; status?: string; priority?: string }) {
     if (!current) return;
-    const result = await mutateReport(current.environment_id, operation, { id: current.id, ...payload });
+    const result = await mutateReport(current.environment_id, operation, { id: current.id, ...payload }, true, previewId);
     if (result.error) throw new Error(result.error);
     toast.add({ title: operation === 'delete' ? 'Segnalazione eliminata' : operation === 'reply' ? 'Risposta aggiunta' : 'Modifiche salvate', type: 'success' });
     if (result.warning) toast.add({ title: result.warning, type: 'error' });
     if (operation === 'status' || operation === 'reply') window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED));
     if (operation !== 'delete') {
       try {
-        const refreshed = await getReportPage(current.environment_id, { id: current.id, limit: 1 });
+        const refreshed = await getReportPage(current.environment_id, { id: current.id, limit: 1 }, previewId);
         setSelected(previous => previous?.id === current.id ? refreshed.reports[0] ?? previous : previous);
       } catch { toast.add({ title: 'Modifica salvata; aggiornamento del dettaglio non riuscito.', type: 'error' }); }
     }
@@ -213,7 +215,7 @@ export function ReportList({ projectId, initialView, environments, participants,
   }
   async function requestAttachment(input: AttachmentRequest) {
     if (!current) throw new Error('Segnalazione non disponibile.');
-    const response = await fetch('/api/attachments',{ method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ ...input,environmentId:current.environment_id,issueId:current.id }) });
+    const response = await fetch(previewPath ? `${previewPath}/media` : '/api/attachments',{ method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ ...input,environmentId:current.environment_id,issueId:current.id }) });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error ?? 'Allegato non disponibile.');
     return result;
@@ -224,7 +226,7 @@ export function ReportList({ projectId, initialView, environments, participants,
     void run(async () => { const version = ++selectionVersion.current; setSelected(report); setEditing(false); setGalleryOpen(false); setEdited(report.body); setImages([]); setComments([]); setReportFiles([]); const result = await loadThread(report.environment_id, report.id); if (result.error) throw new Error(result.error); if (version === selectionVersion.current) { setComments(result.data.comments); setReportFiles(result.data.issue.attachments ?? []); } });
   }
   async function copyReportLink(id: string) {
-    const url = new URL(reportDashboardPath(projectId, id), window.location.origin);
+    const url = new URL(previewPath ? `${previewPath}?report=${id}` : reportDashboardPath(projectId, id), window.location.origin);
     try {
       await navigator.clipboard.writeText(url.href);
       toast.add({ title: 'Link copiato', type: 'success' });
@@ -241,7 +243,7 @@ export function ReportList({ projectId, initialView, environments, participants,
       return;
     }
     const id = initialReportId.toLowerCase();
-    void getReportPage(environments[0].id, { id, limit: 1 }).then(result => {
+    void getReportPage(environments[0].id, { id, limit: 1 }, previewId).then(result => {
       const report = result.reports.find(item => item.id === id);
       if (report) openReport(report);
       else toast.add({ title: 'Segnalazione non disponibile', type: 'error' });
@@ -256,7 +258,7 @@ export function ReportList({ projectId, initialView, environments, participants,
       setKanbanMoves(previous => ({ ...previous, [report.id]: { status } }));
       void enqueueMove.current(report.id, async () => {
         try {
-          const result = await mutateReport(report.environment_id, 'status', { id: report.id, status }, false);
+          const result = await mutateReport(report.environment_id, 'status', { id: report.id, status }, false, previewId);
           if (result.error) throw new Error(result.error);
           feed.patchReport({ id: report.id, status });
           setSelected(previous => previous?.id === report.id ? { ...previous, status } : previous);
@@ -282,7 +284,7 @@ export function ReportList({ projectId, initialView, environments, participants,
     startMove(async () => {
       updateOptimisticStatus({ id: report.id, ...(priority ? { priority } : { status }) });
       try {
-        const result = await mutateReport(report.environment_id, priority ? 'priority' : 'status', { id: report.id, ...(priority ? { priority } : { status }) }, view !== 'kanban');
+        const result = await mutateReport(report.environment_id, priority ? 'priority' : 'status', { id: report.id, ...(priority ? { priority } : { status }) }, view !== 'kanban', previewId);
         if (result.error) throw new Error(result.error);
         feed.patchReport({ id: report.id, ...(priority ? { priority } : { status }) });
         toast.add({ title: priority ? `Priorità aggiornata: ${priorityLabels[priority]}` : `Segnalazione spostata in ${labels[status]}`, type: 'success' });
@@ -298,10 +300,10 @@ export function ReportList({ projectId, initialView, environments, participants,
     try { const origin = environments.find(item => item.id === report.environment_id)?.origin; if (!origin) return '#'; const url = new URL(playgroundReportUrl({ url: report.context.url, pagePath: report.page_path }, origin)); url.searchParams.set('__reporty_issue', report.id); return ['http:', 'https:'].includes(url.protocol) && url.origin === environments.find(item => item.id === report.environment_id)?.origin ? url.href : '#'; } catch { return '#'; }
   }
   function reportContextMenu(report: Report, children: React.ReactElement) {
-    return <ReportContextMenu key={report.id} report={report} url={pageUrl(report)} disabled={bulkDisabled} onOpen={() => openReport(report)} onCopyLink={() => void copyReportLink(report.id)} onDelete={() => setDeleteTarget(report)}>{children}</ReportContextMenu>;
+    return <ReportContextMenu key={report.id} report={report} url={pageUrl(report)} disabled={bulkDisabled} onOpen={() => openReport(report)} onCopyLink={() => void copyReportLink(report.id)} onDelete={previewId ? undefined : () => setDeleteTarget(report)}>{children}</ReportContextMenu>;
   }
   async function deleteReport() {
-    if (!deleteTarget?.canEdit || deleteLock.current || busy || moving || bulkLock.current) return;
+    if (previewId || !deleteTarget?.canEdit || deleteLock.current || busy || moving || bulkLock.current) return;
     deleteLock.current = true;
     try {
       await run(async () => {
@@ -321,9 +323,9 @@ export function ReportList({ projectId, initialView, environments, participants,
   }
   return <section className="space-y-4" aria-label="Segnalazioni">
     <div className="flex items-center gap-3">
-      <CreateReport environments={environments} disabled={busy || moving || Boolean(bulkProgress)} onCreated={() => { void feed.poll(); router.refresh(); window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED)); }} />
+      {!previewId && <CreateReport environments={environments} disabled={busy || moving || Boolean(bulkProgress)} onCreated={() => { void feed.poll(); router.refresh(); window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED)); }} />}
       <div className="min-w-0 flex-1"><Input disabled={Boolean(bulkProgress)} aria-label="Cerca segnalazioni" className="h-10 w-full" placeholder="Cerca commento o pagina…" value={searchInput} onChange={event => setSearch(event.target.value)} /></div>
-      <div role="group" aria-label="Modalità di visualizzazione" className="hidden h-10 shrink-0 gap-1 rounded-lg border bg-background p-1 md:inline-flex"><Button className="h-full" variant={view === 'list' ? 'default' : 'ghost'} aria-pressed={view === 'list'} disabled={bulkDisabled || savingView} onClick={() => setView('list')}><List className="size-4" />Lista</Button><Button className="h-full" variant={view === 'kanban' ? 'default' : 'ghost'} aria-pressed={view === 'kanban'} disabled={bulkDisabled || savingView} onClick={() => setView('kanban')}><Columns3 className="size-4" />Kanban</Button></div>
+      <div role="group" aria-label="Modalità di visualizzazione" className="hidden h-10 shrink-0 gap-1 rounded-lg border bg-background p-1 md:inline-flex"><Button className="h-full" variant={view === 'list' ? 'default' : 'ghost'} aria-pressed={view === 'list'} disabled={bulkDisabled || savingView} onClick={() => setView('list')}><List className="size-4" />{previewId ? 'Tabella' : 'Lista'}</Button><Button className="h-full" variant={view === 'kanban' ? 'default' : 'ghost'} aria-pressed={view === 'kanban'} disabled={bulkDisabled || savingView} onClick={() => setView('kanban')}><Columns3 className="size-4" />Kanban</Button></div>
     </div>
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 md:flex-nowrap">
       {mobile ? <div className="flex min-w-0 flex-1 items-center gap-2"><ReportFilterPanel filters={filterGroups} disabled={Boolean(bulkProgress)} /><ReportListOrder value={listOrder} onChange={setListOrder} disabled={bulkDisabled} /></div> : <fieldset disabled={Boolean(bulkProgress)} className="flex min-w-0 flex-1 flex-nowrap items-center gap-2 overflow-x-auto pb-1">{filterGroups.map(group => <ReportFilter key={group.label} {...group} />)}{view === 'kanban' ? <ReportOrder value={kanbanOrder} onChange={setKanbanOrder} kanban /> : null}</fieldset>}
@@ -331,7 +333,7 @@ export function ReportList({ projectId, initialView, environments, participants,
     </div>
     {activeFilters.length ? <div className="flex flex-wrap gap-2" aria-label="Filtri attivi">{activeFilters.map(item => <FilterPill key={item.key} label={item.label} onRemove={() => { if (!bulkProgress) item.remove(); }}><ReportIcon value={item.key.replace(/^(status|priority)-/, "")} /></FilterPill>)}</div> : null}
 
-    <div className="space-y-5">{view === 'kanban' ? <ReportKanban renderContextMenu={reportContextMenu} key={JSON.stringify([search, priority, environment, page, users, order])} reports={filtered} columns={kanbanColumns} environments={environments} busy={busy || moving} onOpen={openReport} onMove={moveReport} /> : <><div ref={listRef} aria-busy={feed.loading}>{feed.failed ? <Button variant="outline" onClick={feed.refresh}>Riprova il caricamento</Button> : null}{feed.loading ? <ReportListSkeleton mobile={mobile} /> : <>
+    <div className="space-y-5">{view === 'kanban' ? <ReportKanban compact={Boolean(previewId)} renderContextMenu={reportContextMenu} key={JSON.stringify([search, priority, environment, page, users, order])} reports={filtered} columns={kanbanColumns} environments={environments} busy={busy || moving} onOpen={openReport} onMove={moveReport} /> : <><div ref={listRef} aria-busy={feed.loading}>{feed.failed ? <Button variant="outline" onClick={feed.refresh}>Riprova il caricamento</Button> : null}{feed.loading ? <ReportListSkeleton mobile={mobile} /> : <>
     {mobile ? <div className="space-y-3">
       <label className="flex min-h-11 items-center gap-3 text-sm"><Checkbox aria-label={allFilteredSelected ? 'Deseleziona tutte le segnalazioni' : pageSelectionStatus.all ? 'Deseleziona le segnalazioni della pagina' : 'Seleziona le segnalazioni della pagina'} checked={pageSelectionStatus.all} indeterminate={pageSelectionStatus.partial} disabled={bulkDisabled || !filtered.length} onCheckedChange={checked => selectPage(Boolean(checked))} />Seleziona la pagina</label>
       {!filtered.length ? <p className="rounded-xl border bg-card p-6 text-center text-sm text-muted-foreground">Nessuna segnalazione trovata.</p> : null}
@@ -375,10 +377,10 @@ export function ReportList({ projectId, initialView, environments, participants,
       </table>
     </div>}
     </>}</div>
-    <ReportPagination total={feed.total} page={pagination.page} pages={pagination.pages} onChange={next => { pagination.setPage(next); listRef.current?.scrollIntoView({ block: 'start' }); }} /><ReportBulkToolbar total={feed.total} showSelectAll={pageSelectionStatus.all && !allFilteredSelected} selectingAll={selectingAll} onSelectAll={() => void selectAll()} onDeselectAll={() => setBulkSelection({ scope: bulkScope, targets: [] })} count={bulkProgress?.total ?? selectedReports.length} disabled={bulkDisabled} pending={bulkProgress} canUpdate={selectedReports.every(report => report.canChangeStatus)} canDelete={selectedReports.every(report => report.canEdit)} onApply={applyBulk} /></>}
+    <ReportPagination total={feed.total} page={pagination.page} pages={pagination.pages} onChange={next => { pagination.setPage(next); listRef.current?.scrollIntoView({ block: 'start' }); }} /><ReportBulkToolbar total={feed.total} showSelectAll={pageSelectionStatus.all && !allFilteredSelected} selectingAll={selectingAll} onSelectAll={() => void selectAll()} onDeselectAll={() => setBulkSelection({ scope: bulkScope, targets: [] })} count={bulkProgress?.total ?? selectedReports.length} disabled={bulkDisabled} pending={bulkProgress} canUpdate={selectedReports.every(report => report.canChangeStatus)} canDelete={!previewId && selectedReports.every(report => report.canEdit)} onApply={applyBulk} /></>}
     <Dialog showClose={false} open={Boolean(deleteTarget)} onOpenChange={open => { if (!open && !busy) setDeleteTarget(null); }}><div className="space-y-4"><DialogTitle className="text-lg font-semibold">Conferma eliminazione</DialogTitle><DialogDescription>Eliminare questa segnalazione e tutte le sue risposte? Questa operazione è definitiva.</DialogDescription><p className="line-clamp-3 break-words [overflow-wrap:anywhere] text-sm text-muted-foreground">{deleteTarget?.body}</p><div className="flex justify-end gap-2"><Button variant="outline" disabled={busy} onClick={() => setDeleteTarget(null)}>Annulla</Button><Button variant="destructive" disabled={busy} onClick={() => void deleteReport()}><Trash2 aria-hidden="true" />Elimina</Button></div></div></Dialog>
     <Dialog showClose={false} open={Boolean(current)} onOpenChange={open => { if (!open && !busy) { selectionVersion.current++; setSelected(null); setImages([]); if (initialReportId) { const url = new URL(window.location.href); url.searchParams.delete('report'); router.replace(url.pathname + url.search, { scroll: false }); } } }}>{current ? <div className="space-y-5"><header className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0 flex-1 space-y-1"><DialogTitle className="text-xl font-semibold">Dettaglio segnalazione</DialogTitle><p className="truncate text-xs text-muted-foreground" title={current.page_path}>{environmentNames.get(current.environment_id)} · {current.page_path}</p></div><div className="ml-auto flex items-center gap-2"><DialogClose render={<Button variant="outline" size="icon" aria-label="Chiudi dettaglio" disabled={busy} />}><X className="size-4" aria-hidden="true" /></DialogClose></div></header><DialogDescription className="sr-only">Dati e gestione della segnalazione</DialogDescription>
-      <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex flex-wrap gap-2"><Badge variant="tinted" className={statusColors[current.status]}><ReportIcon value={current.status} />{labels[current.status]}</Badge><Badge variant="tinted" className={priorityColors[current.priority ?? 'medium']} ><ReportIcon value={current.priority ?? 'medium'} />Priorità {priorityLabels[current.priority ?? 'medium'].toLowerCase()}</Badge></div><div className="flex flex-wrap gap-2"><TooltipButton type="button" label="Copia link" onClick={() => void copyReportLink(current.id)}><Share2 className="size-4" aria-hidden="true" /></TooltipButton>{current.screenshot_path ? <TooltipButton label="Mostra screenshot" disabled={busy || imageLoading} onClick={() => { setImages([]); setGalleryOpen(true); setImageLoading(true); void run(async () => { try { const version = selectionVersion.current; const response = await fetch(`/api/reports/${current.id}/screenshot`); const data = await response.json(); if (!response.ok) throw new Error(data.error ?? 'Screenshot non disponibile.'); if (version === selectionVersion.current) setImages(data.urls ?? [data.url]); } catch (error) { setGalleryOpen(false); throw error; } }).finally(() => setImageLoading(false)); }}><Eye className="size-4" aria-hidden="true" /></TooltipButton> : null}<TooltipButton label="Apri pagina originale" nativeButton={false} render={<a href={pageUrl(current)} target="_blank" rel="noopener noreferrer" />}><ExternalLink className="size-4" aria-hidden="true" /></TooltipButton>{openPlayground && !mobile ? <TooltipButton label="Apri in playground" disabled={busy || moving || pageUrl(current) === '#'} onClick={event => openPlayground(current.environment_id, event.currentTarget, { id: current.id, url: current.context.url, pagePath: current.page_path })}><MonitorPlay className="size-4" aria-hidden="true" /></TooltipButton> : null}</div></div>
+      <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex flex-wrap gap-2"><Badge variant="tinted" className={statusColors[current.status]}><ReportIcon value={current.status} />{labels[current.status]}</Badge><Badge variant="tinted" className={priorityColors[current.priority ?? 'medium']} ><ReportIcon value={current.priority ?? 'medium'} />Priorità {priorityLabels[current.priority ?? 'medium'].toLowerCase()}</Badge></div><div className="flex flex-wrap gap-2"><TooltipButton type="button" label="Copia link" onClick={() => void copyReportLink(current.id)}><Share2 className="size-4" aria-hidden="true" /></TooltipButton>{current.screenshot_path ? <TooltipButton label="Mostra screenshot" disabled={busy || imageLoading} onClick={() => { setImages([]); setGalleryOpen(true); setImageLoading(true); void run(async () => { try { const version = selectionVersion.current; const response = await fetch(previewPath ? `${previewPath}/media?environmentId=${current.environment_id}&id=${current.id}` : `/api/reports/${current.id}/screenshot`); const data = await response.json(); if (!response.ok) throw new Error(data.error ?? 'Screenshot non disponibile.'); if (version === selectionVersion.current) setImages(data.urls ?? [data.url]); } catch (error) { setGalleryOpen(false); throw error; } }).finally(() => setImageLoading(false)); }}><Eye className="size-4" aria-hidden="true" /></TooltipButton> : null}<TooltipButton label="Apri pagina originale" nativeButton={false} render={<a href={pageUrl(current)} target="_blank" rel="noopener noreferrer" />}><ExternalLink className="size-4" aria-hidden="true" /></TooltipButton>{openPlayground && !mobile ? <TooltipButton label="Apri in playground" disabled={busy || moving || pageUrl(current) === '#'} onClick={event => openPlayground(current.environment_id, event.currentTarget, { id: current.id, url: current.context.url, pagePath: current.page_path })}><MonitorPlay className="size-4" aria-hidden="true" /></TooltipButton> : null}</div></div>
       <section aria-labelledby="report-description-title" className="space-y-3 rounded-xl border bg-muted/50 dark:bg-card p-4"><h3 id="report-description-title" className="text-sm font-semibold">Descrizione</h3>{editing ? <form className="grid gap-3" onSubmit={event => { event.preventDefault(); if (busy || !edited.trim() || edited.trim() === current.body.trim()) return; void run(async () => { await mutate('edit', {body:edited}); setEditing(false); }); }}><Textarea aria-label="Modifica descrizione" className="min-h-28 rounded-lg border bg-background p-3" value={edited} onChange={event => setEdited(event.target.value)} required maxLength={10000} /><div className="flex justify-end gap-2"><Button variant="outline" type="button" disabled={busy} onClick={() => setEditing(false)}>Annulla</Button><Button disabled={busy || !edited.trim() || edited.trim() === current.body.trim()} type="submit">Salva testo</Button></div></form> : <><p className="whitespace-pre-wrap break-words leading-relaxed">{current.body}</p>{current.canEdit ? <div className="flex justify-end"><TooltipButton label="Modifica descrizione" onClick={() => { setEdited(current.body); setEditing(true); }}><Pencil className="size-4" aria-hidden="true" /></TooltipButton></div> : null}</>}</section>
       {reportFiles.length ? <section className="space-y-3 rounded-xl border bg-muted/50 p-4" aria-label="File allegati alla segnalazione"><h3 className="font-semibold">File allegati</h3><ReplyAttachmentList attachments={reportFiles} label="File della segnalazione" requestFile={input => requestAttachment({ ...input, scope: 'report' })} onError={attachmentError} /></section> : null}
       {galleryOpen ? <ScreenshotGallery autoOpen loading={imageLoading || !images.length} onClose={() => { setGalleryOpen(false); setImages([]); }} src={images[0] ?? ''} sources={images} aspectRatio={current.context.viewport ? `${current.context.viewport.width} / ${current.context.viewport.height}` : '16 / 9'} /> : null}
@@ -387,7 +389,7 @@ export function ReportList({ projectId, initialView, environments, participants,
       </section><section className="space-y-4 rounded-xl border bg-muted/50 dark:bg-card p-4">
       <h3 className="font-medium">Risposte</h3>{threadLoading ? <RepliesSkeleton /> : null}{!threadLoading && comments.map(comment => <div key={comment.id} className="rounded-lg border bg-background p-3 dark:bg-muted"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-medium">{comment.authorName}</p><time dateTime={comment.created_at} className="text-xs text-muted-foreground">{formatReportDateTime(comment.created_at)}</time></div><p className="whitespace-pre-wrap break-words text-sm">{comment.body}</p><ReplyAttachmentList attachments={comment.attachments} requestFile={requestAttachment} onError={attachmentError} /></div>)}
       <ReplyComposer key={current.id} disabled={busy} onBusyChange={setBusy} requestFile={requestAttachment} onError={attachmentError} submit={async (body,attachments,replyId) => {
-        const result = await mutateReport(current.environment_id,'reply',{ id:current.id,body,attachments,replyId });
+        const result = await mutateReport(current.environment_id,'reply',{ id:current.id,body,attachments,replyId },true,previewId);
         if (result.error) throw new Error(result.error);
         toast.add({ title:'Risposta aggiunta',type:'success' });
         window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED)); router.refresh();
@@ -395,7 +397,7 @@ export function ReportList({ projectId, initialView, environments, participants,
         if (thread.error) attachmentError(thread.error);
         else { setComments(thread.data.comments); setReportFiles(thread.data.issue.attachments ?? []); }
       }} />
-      </section><footer className="space-y-1 rounded-xl border bg-muted/50 dark:bg-card p-4 text-xs text-muted-foreground"><p>Segnalata da {current.authorName} · {formatReportDateTime(current.created_at)}</p><p>{current.updated_at ? <>Ultima modifica: {current.updatedByName ?? 'Utente'} · {formatReportDateTime(current.updated_at)}</> : 'Nessuna modifica registrata'}</p><ReportContextDetails context={current.context} /></footer>{current.canEdit ? <section aria-label="Zona pericolosa" className="space-y-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4"><h3 className="text-sm font-semibold text-destructive">Zona pericolosa</h3><div className="flex justify-end"><DeleteConfirm fullWidth disabled={busy} description="Eliminare questa segnalazione e tutte le sue risposte? Questa operazione è definitiva." onConfirm={() => run(async () => { await mutate('delete', {}); setSelected(null); })}><Trash2 className="size-4" aria-hidden="true" />Elimina</DeleteConfirm></div></section> : null}</div> : null}</Dialog>
+      </section><footer className="space-y-1 rounded-xl border bg-muted/50 dark:bg-card p-4 text-xs text-muted-foreground"><p>Segnalata da {current.authorName} · {formatReportDateTime(current.created_at)}</p><p>{current.updated_at ? <>Ultima modifica: {current.updatedByName ?? 'Utente'} · {formatReportDateTime(current.updated_at)}</> : 'Nessuna modifica registrata'}</p><ReportContextDetails context={current.context} /></footer>{!previewId && current.canEdit ? <section aria-label="Zona pericolosa" className="space-y-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4"><h3 className="text-sm font-semibold text-destructive">Zona pericolosa</h3><div className="flex justify-end"><DeleteConfirm fullWidth disabled={busy} description="Eliminare questa segnalazione e tutte le sue risposte? Questa operazione è definitiva." onConfirm={() => run(async () => { await mutate('delete', {}); setSelected(null); })}><Trash2 className="size-4" aria-hidden="true" />Elimina</DeleteConfirm></div></section> : null}</div> : null}</Dialog>
     </div>
   </section>;
 }

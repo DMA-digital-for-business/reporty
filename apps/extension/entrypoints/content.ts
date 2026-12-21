@@ -3,7 +3,7 @@ import { shadowStyles } from '@/lib/shadow-styles';
 import { ToastProvider } from '@/components/ui/toast';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import type { Site, Environment } from '@/lib/session';
+import { apiOrigin, type Site, type Environment } from '@/lib/session';
 import { ReviewOverlay } from '@/components/review-overlay';
 import css from '@/entrypoints/popup/style.css?inline';
 import { isPageActive, subscribePageActivity } from '@reporty/shared';
@@ -11,6 +11,7 @@ import { isPageActive, subscribePageActivity } from '@reporty/shared';
 export default defineContentScript({
   matches: [], registration: 'runtime',
   main(ctx) {
+    if (location.origin === apiOrigin && /^\/preview(?:\/|$)/.test(location.pathname)) return;
     if (document.getElementById('reporty-overlay') || document.getElementById('reporty-widget')?.dataset.enabled === 'true') return;
     const host = document.createElement('div'); host.id = 'reporty-overlay';
     host.style.cssText = 'all:initial!important;display:block!important;position:fixed!important;inset:0!important;z-index:2147483647!important;pointer-events:none!important;font:14px/1.5 system-ui,sans-serif!important;direction:ltr!important;color-scheme:light!important';
@@ -26,6 +27,10 @@ export default defineContentScript({
     function renderReview(data: { site: Site; environment: Environment } | null) {
       root.render(data ? React.createElement(ToastProvider, { children: React.createElement(ReviewOverlay, {
         ...data, host,
+        onOpenDashboard: async () => {
+          const response = await browser.runtime.sendMessage({ type: 'REPORTY_PREVIEW', environmentId: data.environment.id });
+          if (!response?.ok) throw new Error(response?.error ?? 'Dashboard non disponibile.');
+        },
         onHiddenChange: async hidden => {
           const response = await browser.runtime.sendMessage({ type: 'REPORTY_VISIBILITY', environmentId: data.environment.id, hidden });
           if (!response?.ok) throw new Error(response?.error ?? 'Visibilità non aggiornata.');

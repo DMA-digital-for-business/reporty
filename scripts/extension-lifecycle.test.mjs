@@ -17,6 +17,7 @@ function harness(kind = 'guest') {
       set: async values => Object.assign(stored, structuredClone(values)), remove: async keys => { for (const key of Array.isArray(keys) ? keys : [keys]) delete stored[key]; },
     } },
     tabs: {
+      create: async options => { navigations.push(options); return { id: 5 }; },
       update: async (id, options) => { navigations.push({ id, ...options }); },
       get: async id => ({ id, url: environment.origin + '/page', windowId: 1 }), query: async () => [{ id: 1, url: environment.origin + '/page' }],
       sendMessage: async (id, message) => { messages.push({ id, message }); return { ok: true }; }, onUpdated: { addListener: fn => events.updated = fn },
@@ -28,6 +29,7 @@ function harness(kind = 'guest') {
   const contexts = {}, requests = [];
   const fetch = async (url, options) => {
     requests.push({ url, options });
+    if (url.endsWith('/preview')) return { ok: true, json: async () => ({ code: 'e'.repeat(64) }) };
     if (url.endsWith('/connect')) return { ok: true, json: async () => ({ token: JSON.parse(options.body).code === 'second' ? 'c'.repeat(64) : 'a'.repeat(64) }) };
     if (options?.method === 'DELETE') return new Promise(resolve => { cleanupResolve = resolve; });
     return { ok: true, status: 200, json: async () => contexts[options?.headers?.Authorization] ?? ({ kind, displayName: 'Client', environments: [environment] }) };
@@ -351,4 +353,32 @@ test('Reporty visibility survives page reloads and remains scoped to the connect
     assert.equal(response.ok, false);
     assert.equal(h.stored.sites['https://example.com'].hidden, false);
   }
+});
+
+test('dashboard opens from the trusted background with a one-time code only for an identified reviewer in the active environment', async () => {
+  const h = harness();
+  const origin = 'https://example.com';
+  const sender = { id: 'test', frameId: 0, url: origin + '/page', tab: { id: 1 } };
+  h.stored.sessionToken = 'a'.repeat(64);
+  h.stored.sites = { [origin]: { environmentId: 'env', position: 'bottom_right' } };
+  const open = (environmentId = 'env', from = sender) => new Promise(resolve =>
+    h.events.internal({ type: 'REPORTY_PREVIEW', environmentId }, from, resolve));
+  const auth = 'Bearer ' + h.stored.sessionToken;
+  h.contexts[auth] = { kind: 'guest', displayName: null, environments: [{ id: 'env', origin }] };
+  assert.equal((await open()).ok, false);
+  h.contexts[auth].displayName = 'Maria';
+  assert.equal((await open('another')).ok, false);
+  assert.equal((await open('env', { ...sender, frameId: 2 })).ok, false);
+  assert.equal((await open('env', { ...sender, url: 'https://other.example/' })).ok, false);
+  assert.equal(h.navigations.length, 0);
+  assert.equal(h.requests.some(request => request.url.endsWith('/preview')), false);
+  const result = await open();
+  assert.equal(result.ok, true);
+  assert.deepEqual(Object.keys(result), ['ok']);
+  assert.equal(h.navigations[0].url, 'http://localhost:3000/preview#' + 'e'.repeat(64));
+  const { url, options } = h.requests.at(-1);
+  assert.equal(url, 'http://localhost:3000/api/extension/preview');
+  assert.equal(options.headers.Authorization, auth);
+  assert.equal(options.credentials, 'omit');
+  assert.deepEqual(JSON.parse(options.body), { environmentId: 'env' });
 });

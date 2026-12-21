@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -9,7 +9,7 @@ type IdentityResponse = { data: { needsName: boolean; displayName: string | null
 type Request = (body: Record<string, unknown>) => Promise<IdentityResponse>;
 type Pending = { promise: Promise<void>; resolve: () => void; reject: (error: Error) => void };
 
-export function useReviewerIdentity(request: Request, environmentId: string) {
+export function useReviewerIdentity(request: Request, environmentId: string, checkIdentity: boolean) {
   const dialog = useRef<HTMLDialogElement>(null);
   const pending = useRef<Pending | null>(null);
   const [open, setOpen] = useState(false);
@@ -17,6 +17,20 @@ export function useReviewerIdentity(request: Request, environmentId: string) {
   const [saving, setSaving] = useState(false);
   const saveLock = useRef(false);
   const notify = useNotify();
+  const [identifiedEnvironment, setIdentifiedEnvironment] = useState<string>();
+  const lookupRevision = useRef(0);
+  const lookup = useEffectEvent(() => request({ type: 'REPORTY_IDENTITY' }));
+  // The reviewer may change while this tab is inactive or the panel is closed.
+  if (!checkIdentity && identifiedEnvironment) setIdentifiedEnvironment(undefined);
+
+  useEffect(() => {
+    if (!checkIdentity) return;
+    const revision = ++lookupRevision.current;
+    void lookup().then(({ data }) => {
+      if (revision === lookupRevision.current) setIdentifiedEnvironment(data.needsName === false ? environmentId : undefined);
+    }).catch(() => { if (revision === lookupRevision.current) setIdentifiedEnvironment(undefined); });
+    return () => { lookupRevision.current++; };
+  }, [checkIdentity, environmentId]);
 
   useEffect(() => {
     if (open && !dialog.current?.open) dialog.current?.showModal();
@@ -44,6 +58,8 @@ export function useReviewerIdentity(request: Request, environmentId: string) {
     pending.current = work;
     void request({ type: 'REPORTY_IDENTITY' }).then(result => {
       if (pending.current !== work) return;
+      lookupRevision.current++;
+      setIdentifiedEnvironment(result.data.needsName ? undefined : environmentId);
       if (result.data.needsName) { setName(''); setOpen(true); }
       else finish();
     }).catch(error => { if (pending.current === work) finish(error instanceof Error ? error : new Error('Sessione non disponibile.')); });
@@ -57,6 +73,8 @@ export function useReviewerIdentity(request: Request, environmentId: string) {
       const result = await request({ type: 'REPORTY_IDENTITY', name: name.trim() });
       if (pending.current !== work) return;
       if (result.data.needsName) throw new Error('Inserisci il tuo nome.');
+      lookupRevision.current++;
+      setIdentifiedEnvironment(environmentId);
       notify('Nome salvato. Ora puoi intervenire sulle segnalazioni.', 'success');
       finish();
     } catch (error) { if (pending.current === work) notify(error instanceof Error ? error.message : 'Nome non salvato.'); }
@@ -70,5 +88,5 @@ export function useReviewerIdentity(request: Request, environmentId: string) {
       <div className="flex justify-end gap-2"><Button type="button" variant="ghost" disabled={saving} onClick={() => finish(new Error('Operazione annullata.'))}>Annulla</Button><Button type="submit" disabled={saving || !name.trim()}>{saving ? <Skeleton className="h-4 w-20 bg-current opacity-30" /> : 'Continua'}</Button></div>
     </form>
   </dialog>;
-  return { ensureIdentity, nameDialog, nameDialogOpen: open };
+  return { identified: identifiedEnvironment === environmentId, ensureIdentity, nameDialog, nameDialogOpen: open };
 }

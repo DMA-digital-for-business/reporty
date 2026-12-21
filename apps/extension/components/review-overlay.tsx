@@ -1,3 +1,4 @@
+import { Skeleton } from '@/components/ui/skeleton';
 import { statusColors, priorityColors, pinColors } from '@reporty/shared/ui/report-colors';
 import { ReportContextDetails } from '@reporty/shared/ui/report-context';
 import { ReportAttachmentPicker, type DraftReportFile, type ReportFileProgress } from '@reporty/shared/ui/report-attachments';
@@ -35,7 +36,7 @@ import { usePageActive } from '@reporty/shared/ui/use-page-active';
 import { isPageActive, isUuid, MAX_REPORT_SCREENSHOTS } from '@reporty/shared';
 import type { NotificationPage, ReportPage, ReportPageQuery, ReportPin } from '@reporty/shared';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { ArrowLeft, ChevronLeft, ChevronRight, Bell, Settings, Menu, X, Crosshair, Eye, EyeOff, MapPin, Pencil, Plus, Share2, Target, Trash2 } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, Bell, LayoutDashboard, Settings, Menu, X, Crosshair, Eye, EyeOff, MapPin, Pencil, Plus, Share2, Target, Trash2 } from 'lucide-react';
 import { notificationSummary, notificationKindLabels, formatReportDateTime, getPageContext, priorityLabels, reportSiteUrl, type ReportPriority, type Anchor, type Report, type ReportComment, type ReportContext } from '@reporty/shared';
 import type { Environment, Site } from '@/lib/session';
 import { captureHighlightedScreenshot, capturePageScreenshot } from '@/lib/screenshot';
@@ -90,11 +91,14 @@ function ExpandingPin({ children, anchorX, anchorY, ...props }: React.ButtonHTML
 type DraftScreenshot = ScreenshotImage & { id: string };
 type Draft = { id: string; context: ReportContext; screenshots: DraftScreenshot[]; files: DraftReportFile[]; body: string; priority: ReportPriority; saved?: boolean; uploaded?: string[] };
 
-export function ReviewOverlay({ site, environment, host, transport, logoUrl, shareLinks = true, onPositionChange, onHiddenChange, captureScreenshot: captureOverride, requestedReport, onOpenReport, reportsRevision, pinSelection, mediaEnabled = true, openCreatedReport = false, creationRequest, onSelectionChange }: { site: Site; environment: Environment; host: HTMLElement; onPositionChange: (position: Site['position']) => Promise<void>; onHiddenChange: (hidden: boolean) => Promise<void>; transport?: (body: Record<string, unknown>) => Promise<unknown>; shareLinks?: boolean; logoUrl?: string; captureScreenshot?: () => Promise<string>; requestedReport?: { id: string; requestId: string; focusOnly?: boolean }; onOpenReport?: (id: string) => boolean; reportsRevision?: number; pinSelection?: PlaygroundPinSelection | null; mediaEnabled?: boolean; openCreatedReport?: boolean; creationRequest?: string; onSelectionChange?: (active: boolean) => void }) {
+export function ReviewOverlay({ site, environment, host, transport, onOpenDashboard, logoUrl, shareLinks = true, onPositionChange, onHiddenChange, captureScreenshot: captureOverride, requestedReport, onOpenReport, reportsRevision, pinSelection, mediaEnabled = true, openCreatedReport = false, creationRequest, onSelectionChange }: { site: Site; environment: Environment; host: HTMLElement; onOpenDashboard?: () => Promise<void>; onPositionChange: (position: Site['position']) => Promise<void>; onHiddenChange: (hidden: boolean) => Promise<void>; transport?: (body: Record<string, unknown>) => Promise<unknown>; shareLinks?: boolean; logoUrl?: string; captureScreenshot?: () => Promise<string>; requestedReport?: { id: string; requestId: string; focusOnly?: boolean }; onOpenReport?: (id: string) => boolean; reportsRevision?: number; pinSelection?: PlaygroundPinSelection | null; mediaEnabled?: boolean; openCreatedReport?: boolean; creationRequest?: string; onSelectionChange?: (active: boolean) => void }) {
   const [fieldUpdates] = useState(createReportFieldUpdates);
   useEffect(() => () => stopTabCapture(), [environment.id, captureOverride]);
   const rawMessage = async (body: Record<string, unknown>) => (transport ? await transport(body) : await extensionMessage(body)) as Awaited<ReturnType<typeof extensionMessage>>;
-  const { ensureIdentity, nameDialog, nameDialogOpen } = useReviewerIdentity(rawMessage, environment.id);
+  const [modalOpen, setModalOpen] = useState(false);
+  const pageActive = usePageActive();
+  const { identified, ensureIdentity, nameDialog, nameDialogOpen } = useReviewerIdentity(rawMessage, environment.id, Boolean(onOpenDashboard) && modalOpen && pageActive);
+  const [openingDashboard, setOpeningDashboard] = useState(false);
   const message = async (body: Record<string, unknown>) => {
     if ((body.type === 'REPORTY_REPORT' && ['create', 'edit', 'delete', 'status', 'priority', 'reply', 'screenshot'].includes(String(body.operation)))
       || (body.type === 'REPORTY_ATTACHMENT' && (body.payload as AttachmentRequest)?.operation !== 'read')) await ensureIdentity();
@@ -103,7 +107,6 @@ export function ReviewOverlay({ site, environment, host, transport, logoUrl, sha
   const [page, setPage] = useState(getPageContext(location.href));
   const [reports, setReports] = useState<ReportPin[]>([]);
   const [open, setOpen] = useState(false);
-  const [modalOpen, setModalOpen] = useState(false);
   useEffect(() => { if (creationRequest) { setOpen(true); setModalOpen(false); } }, [creationRequest]);
   const modal = useRef<HTMLDialogElement>(null);
   const [order, setOrder] = useState<ReportSort>({ field: 'status', direction: 'asc' });
@@ -114,7 +117,6 @@ export function ReviewOverlay({ site, environment, host, transport, logoUrl, sha
   const [showResolved, setShowResolved] = useState(false);
   const [pinsVisible, setPinsVisible] = useState(true);
   const hideReporty = site.hidden === true;
-  const pageActive = usePageActive();
   const [controlsRevealed, setControlsRevealed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -264,6 +266,13 @@ export function ReviewOverlay({ site, environment, host, transport, logoUrl, sha
     setBusy(true); setStatus('');
     try { await work(); } catch (error) { setStatus(error instanceof Error ? error.message : 'Operazione non riuscita.'); }
     finally { setBusy(false); }
+  }
+  async function openDashboard() {
+    if (!onOpenDashboard || !identified || openingDashboard) return;
+    setOpeningDashboard(true);
+    try { await onOpenDashboard(); }
+    catch (error) { setStatus(error instanceof Error ? error.message : 'Dashboard non disponibile.'); }
+    finally { setOpeningDashboard(false); }
   }
   async function copyReportLink(id: string, trigger: HTMLElement) {
     const url = reportSiteUrl(location.href, id);
@@ -639,7 +648,11 @@ export function ReviewOverlay({ site, environment, host, transport, logoUrl, sha
         if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) setModalOpen(false);
       }} onCancel={event => { if (event.target === modal.current) setModalOpen(false); }} onClose={event => { if (event.target === modal.current) setModalOpen(false); }}>
       <div className={selected || settingsOpen || notificationDetailLoading ? "max-h-[85dvh] space-y-5 overflow-y-auto p-6" : "flex h-[80dvh] max-h-[85dvh] flex-col gap-5 overflow-hidden p-6"}>
-        <header className="flex shrink-0 flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"><h2 id="reporty-modal-title" className="min-w-0 break-words text-xl font-semibold">{notificationDetailLoading ? 'Dettaglio segnalazione' : notificationsOpen ? 'Notifiche della pagina' : settingsOpen ? 'Impostazioni' : selected ? 'Dettaglio segnalazione' : `${environment.projectName} · ${environment.name}`}</h2><div className="order-first flex items-center justify-end gap-2 sm:order-none">{notificationDetailLoading ? <TooltipButton label="Torna alle segnalazioni" disabled><ArrowLeft className="size-4" aria-hidden="true" /></TooltipButton> : settingsOpen || notificationsOpen ? <TooltipButton label="Torna alle segnalazioni" onClick={() => { setSettingsOpen(false); setNotificationsOpen(false); }}><ArrowLeft className="size-4" aria-hidden="true" /></TooltipButton> : !selected ? <><Button variant="outline" size="icon" className="relative" aria-label={`Apri notifiche, ${unreadNotifications} non lette`} title="Notifiche" onClick={() => setNotificationsOpen(true)}><Bell className="size-4" aria-hidden="true" />{unreadNotifications ? <span aria-hidden="true" className="absolute -top-1 -right-1 min-w-4 rounded-full bg-red-600 dark:bg-primary px-1 text-[10px] leading-4 text-white">{unreadNotifications > 99 ? "99+" : unreadNotifications}</span> : null}</Button><Button variant="outline" size="icon" aria-label="Apri impostazioni" title="Impostazioni" onClick={() => setSettingsOpen(true)}><Settings className="size-4" aria-hidden="true" /></Button></> : null}{selected ? <TooltipButton label="Torna alle segnalazioni" disabled={busy} onClick={() => { setSelected(null); setImageUrls([]); }}><ArrowLeft className="size-4" aria-hidden="true" /></TooltipButton> : null}<Button variant="outline" size="icon" aria-label="Chiudi modale" onClick={() => setModalOpen(false)}><X /></Button></div></header>
+        <header className="flex shrink-0 flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"><h2 id="reporty-modal-title" className="min-w-0 break-words text-xl font-semibold">{notificationDetailLoading ? 'Dettaglio segnalazione' : notificationsOpen ? 'Notifiche della pagina' : settingsOpen ? 'Impostazioni' : selected ? 'Dettaglio segnalazione' : `${environment.projectName} · ${environment.name}`}</h2><div className="order-first flex items-center justify-end gap-2 sm:order-none">{notificationDetailLoading ? <TooltipButton label="Torna alle segnalazioni" disabled><ArrowLeft className="size-4" aria-hidden="true" /></TooltipButton> : settingsOpen || notificationsOpen ? <TooltipButton label="Torna alle segnalazioni" onClick={() => { setSettingsOpen(false); setNotificationsOpen(false); }}><ArrowLeft className="size-4" aria-hidden="true" /></TooltipButton> : !selected ? <>
+          {onOpenDashboard && identified ? <TooltipButton label="Apri dashboard" disabled={openingDashboard} aria-busy={openingDashboard} onClick={() => void openDashboard()}>
+            {openingDashboard ? <Skeleton className="size-4" /> : <LayoutDashboard className="size-4" aria-hidden="true" />}
+          </TooltipButton> : null}
+          <Button variant="outline" size="icon" className="relative" aria-label={`Apri notifiche, ${unreadNotifications} non lette`} title="Notifiche" onClick={() => setNotificationsOpen(true)}><Bell className="size-4" aria-hidden="true" />{unreadNotifications ? <span aria-hidden="true" className="absolute -top-1 -right-1 min-w-4 rounded-full bg-red-600 dark:bg-primary px-1 text-[10px] leading-4 text-white">{unreadNotifications > 99 ? "99+" : unreadNotifications}</span> : null}</Button><Button variant="outline" size="icon" aria-label="Apri impostazioni" title="Impostazioni" onClick={() => setSettingsOpen(true)}><Settings className="size-4" aria-hidden="true" /></Button></> : null}{selected ? <TooltipButton label="Torna alle segnalazioni" disabled={busy} onClick={() => { setSelected(null); setImageUrls([]); }}><ArrowLeft className="size-4" aria-hidden="true" /></TooltipButton> : null}<Button variant="outline" size="icon" aria-label="Chiudi modale" onClick={() => setModalOpen(false)}><X /></Button></div></header>
         {notificationDetailLoading ? <ReportDetailSkeleton /> : notificationsOpen ? <section className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden" aria-label="Notifiche della pagina">
           <div className="flex shrink-0 items-center justify-between gap-2"><div className="flex min-w-0 flex-nowrap items-center gap-2 overflow-x-auto pb-1"><ReportFilter label="Stato" options={Object.entries(statusLabels).map(([value,label]) => ({value,label}))} selected={notificationStatuses} onChange={setNotificationStatuses} /><ReportFilter label="Tipologia" options={Object.entries(notificationKindLabels).map(([value,label]) => ({value,label}))} selected={notificationKinds} onChange={setNotificationKinds} /><ReportFilter label="Lettura" options={Object.entries(notificationReadLabels).map(([value,label]) => ({value,label}))} selected={notificationReads} onChange={setNotificationReads} /></div><Button variant="outline" size="sm" disabled={busy || notificationsLoading || !unreadNotifications} onClick={() => void readNotifications()}>Segna tutte come lette</Button></div>
           {notificationFilters.length ? <div className="flex shrink-0 flex-wrap gap-2" aria-label="Filtri notifiche attivi">{notificationFilters.map(filter => <FilterPill key={filter.key} label={filter.label} onRemove={filter.remove} />)}</div> : null}

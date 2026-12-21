@@ -1,6 +1,14 @@
 # Configurazione Supabase
 
-## Aggiornamento unico delle modifiche recenti, senza reset
+## Anteprima dashboard da widget ed estensione
+
+Per un database esistente applicare [dashboard_preview.sql](dashboard_preview.sql) nel SQL Editor dopo `update_reports.sql` e `review_session_renewal.sql`. Se i prerequisiti sono già presenti, basta il nuovo script. È transazionale e rieseguibile. Applicarlo per ultimo perché aggiorna anche le RPC delle segnalazioni. Non usare `initialize.sql` per un aggiornamento con dati da conservare.
+
+La tabella `dashboard_previews` ha RLS attiva e conserva gli hash dei codici monouso (60 secondi) e dei token di anteprima (massimo 24 ore). L’apertura richiede un nome salvato o una sessione sviluppatore. Ogni richiesta verifica la sessione di origine, il progetto e l’ambiente. La revoca del link ospite, la disconnessione dell’estensione o la disabilitazione del widget bloccano le richieste delle rispettive sessioni. Le RPC impediscono creazione, eliminazione, lettura di altri ambienti e modifica della descrizione da parte degli ospiti dell’estensione. Le anteprime scadute vengono rimosse alle aperture successive.
+
+Dopo l’aggiornamento distribuire dashboard, API e widget, poi aggiornare l’estensione. `npm run test:db` verifica i permessi sia sullo schema iniziale sia dopo l’aggiornamento incrementale.
+
+## Aggiornamento di screenshot, allegati e segnalazioni di pagina
 
 Eseguire **solo `update_reports.sql`**, copiando tutto il contenuto nel SQL Editor di Supabase in un’unica esecuzione. Include screenshot multipli, fino a 5 file da 5 MB per segnalazione e creazione di segnalazioni di pagina dalla dashboard. Sostituisce l’esecuzione separata di `report_screenshots.sql`, `report_attachments.sql` e `page_reports.sql`.
 

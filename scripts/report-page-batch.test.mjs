@@ -78,3 +78,27 @@ test('invalid batch queries never reach the database', async () => {
   await assert.rejects(getPages('environment', [{ valid: true }, { valid: false }]), /non validi/);
   assert.equal(reads, 0);
 });
+
+test('preview never inherits the dashboard login or expands a page to the whole project', async () => {
+  const calls = [];
+  const preview = new Function('requireUser','isUuid','reportPageSchema','createClient','previewSecret','redirect','bulkReportRequestSchema',
+    source+'\nreturn {getReportPages, getReportThread, getReportSelection, mutateReport, mutateReportsBulk};');
+  const handlers = preview(() => assert.fail('Unexpected Google session'), () => true,
+    {safeParse: data => ({success:true,data}),parse: data=>data},
+    async () => ({rpc:async (name,args)=>{calls.push({name,args});return {data:{reports:[]}};}}),
+    async id => id === 'tab' ? 'preview:tab:token' : undefined,
+    path => {throw Error('Redirect '+path);}, { safeParse: data => ({ success: true, data }) });
+  await assert.rejects(handlers.getReportPages('env',[{}],'unknown'),/Redirect \/preview/);
+  await handlers.getReportPages('env',[{projectScope:true}, {statuses:['resolved']}],'tab');
+  await handlers.getReportSelection('env',{projectScope:true},'tab');
+  await handlers.getReportThread('env','id','tab');
+  assert.ok((await handlers.mutateReport('env','delete',{id:'id'},true,'tab')).error);
+  assert.match((await handlers.mutateReportsBulk({ operation: 'delete' }, 'tab')).error, /Eliminazione non consentita/);
+  assert.ok((await handlers.mutateReport('env','create',{id:'id'},true,'tab')).error);
+  assert.ok((await handlers.mutateReport('env','status',{id:'id',status:'open'},true,'tab')).success);
+  assert.equal(calls.length,5);
+  assert.ok(calls.every(({args})=>args.secret==='preview:tab:token' && args.target==='env'));
+  assert.ok(calls.slice(0,3).every(({args})=>args.payload.projectScope===false));
+  assert.equal(calls[2].args.payload.selectionOnly,true);
+  assert.deepEqual(calls.slice(-2).map(({args})=>args.operation),['thread','status']);
+});
