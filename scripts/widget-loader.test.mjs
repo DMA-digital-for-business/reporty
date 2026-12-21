@@ -1,9 +1,45 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 
 const source = await readFile(new URL('../apps/web/public/widget/reporty.js', import.meta.url), 'utf8');
+const panelSource = stripTypeScriptTypes(await readFile(new URL('../apps/extension/lib/review-panel.ts', import.meta.url), 'utf8'))
+  .replace(/^export /gm, '');
+
+for (const first of ['widget', 'extension']) test(`a connected extension takes priority only for the matching widget environment (${first} first)`, () => {
+  const widget = { dataset: {} }, overlay = { dataset: { active: 'false' } };
+  const document = new EventTarget();
+  document.getElementById = id => ({ 'reporty-widget': widget, 'reporty-overlay': overlay })[id];
+  // The host page and isolated content script share the DOM, not their JS state.
+  const load = () => vm.runInNewContext(panelSource + '\n({ activateExtensionPanel, watchWidget, publishWidget, watchExtension, extensionPanelActive })', { document, Event });
+  const script = load(), content = load();
+  let connection;
+  let hidden = script.extensionPanelActive();
+  const unsubscribe = script.watchExtension(() => { hidden = script.extensionPanelActive(); });
+  const connect = id => { connection = id; return content.activateExtensionPanel(overlay, id); };
+  const stop = content.watchWidget(() => connect(connection));
+  assert.equal(hidden, false);
+  if (first === 'widget') script.publishWidget(widget, 'site');
+  assert.equal(connect('site'), true);
+  if (first === 'extension') script.publishWidget(widget, 'site');
+  assert.equal(hidden, true);
+  assert.deepEqual(overlay.dataset, {active:'true'});
+  assert.equal(connect('other'), false);
+  assert.equal(hidden, false);
+  script.publishWidget(widget, 'other');
+  assert.equal(hidden, true);
+  assert.equal(connect(undefined), false);
+  assert.equal(hidden, false);
+  script.publishWidget(widget, undefined);
+  assert.equal(connect('site'), true);
+  script.publishWidget(widget, 'other');
+  assert.equal(hidden, false);
+  stop();
+  unsubscribe();
+});
+
 test('loader downloads the panel only after enabling its environment', async () => {
   let enabled = false;
   let poll;

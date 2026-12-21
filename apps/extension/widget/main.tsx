@@ -8,6 +8,7 @@ import { Menu } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { shadowStyles } from '@/lib/shadow-styles';
 import { isOpenerPosition } from '@/lib/opener-position';
+import { extensionPanelActive, publishWidget, watchExtension } from '@/lib/review-panel';
 import type { Site, Environment } from '@/lib/session';
 import css from '@/entrypoints/popup/style.css?inline';
 import { createPlaygroundBridge, type PlaygroundSelection } from '@/lib/playground-bridge';
@@ -46,14 +47,17 @@ const subscribePins = playground?.subscribePins ?? (() => () => {});
 const getPinSelection = playground?.getPinSelection ?? (() => null);
 window.addEventListener('pagehide', event => { if (!event.persisted) playground?.dispose(); });
 
+type WidgetConfig = { enabled: boolean; environment: Environment };
 function Widget() {
+  const extensionActive = useSyncExternalStore(watchExtension, extensionPanelActive);
   const pinSelection = useSyncExternalStore(subscribePins, getPinSelection);
   const pageActive = usePageActive();
   const [requestedReport, setRequestedReport] = useState<PlaygroundSelection>();
   const [reportsRevision, setReportsRevision] = useState(0);
   useEffect(() => playground?.subscribeSelection(setRequestedReport), []);
   useEffect(() => playground?.subscribeRefresh(() => setReportsRevision(value => value + 1)), []);
-  const [config,setConfig]=useState<{enabled:boolean;environment:Environment}|null>(null);
+  const [config,setConfig]=useState<WidgetConfig | null>(null);
+  const enabled = config?.enabled === true && !extensionActive;
   const [token,setToken]=useState(storedToken);
   const [position,setPosition]=useState(storedPosition);
   const [hidden,setHidden]=useState(storedHidden);
@@ -71,27 +75,31 @@ function Widget() {
   const [sessionAttempt,setSessionAttempt]=useState(0);
   const notify=useNotify();
   useEffect(() => {
-    playground?.setEnabled(config?.enabled === true);
+    playground?.setEnabled(enabled);
     return () => playground?.setEnabled(false);
-  }, [config?.enabled]);
+  }, [enabled]);
   useEffect(()=>{
     if (!pageActive) return;
     let disposed=false, pending=false;
     const controller = new AbortController();
+    function applyConfig(result: WidgetConfig | null) {
+      if (disposed) return;
+      publishWidget(host, result?.enabled ? result.environment.id : undefined);
+      setConfig(result);
+    }
     async function refresh() {
       if (disposed || pending || !isPageActive()) return;
       pending = true;
       try {
         const response=await fetch(`${api}/api/widget?key=${key}`,{credentials:'omit',cache:'no-store',signal:controller.signal});
-        if(!response.ok) { if(!disposed)setConfig(null); return; }
-        const result=await response.json();if(!disposed){host.dataset.enabled=String(result.enabled);setConfig(document.getElementById('reporty-overlay') ? null : result);}
-      }catch{if(!disposed)setConfig(null);}finally{pending=false;}
+        applyConfig(response.ok ? await response.json() : null);
+      }catch{applyConfig(null);}finally{pending=false;}
     }
     void refresh();const timer=setInterval(()=>void refresh(),10000);
     return()=>{disposed=true;controller.abort();clearInterval(timer);};
   },[pageActive]);
   useEffect(() => {
-    if (!pageActive || !config?.enabled || token) return;
+    if (!pageActive || !enabled || token) return;
     let disposed = false;
     const controller = new AbortController();
     setSessionStarting(true);
@@ -106,7 +114,7 @@ function Widget() {
       } finally { if (!disposed) setSessionStarting(false); }
     })();
     return () => { disposed = true; controller.abort(); };
-  }, [config?.enabled, token, sessionAttempt, pageActive]);
+  }, [enabled, token, sessionAttempt, pageActive]);
   async function transport(message:Record<string,unknown>) {
     const response=await fetch(`${api}/api/widget`,{method:'POST',credentials:'omit',headers:{'Content-Type':'application/json',Authorization:`Bearer ${token}`},body:JSON.stringify({...message,action:message.type==='REPORTY_PREVIEW'?'preview':message.type==='REPORTY_IDENTITY'?'identity':message.type==='REPORTY_SCREENSHOT'?'screenshot':message.type==='REPORTY_ATTACHMENT'?'attachment':'reports'})});
     const result=await response.json();
@@ -130,12 +138,12 @@ function Widget() {
       throw error;
     }
   }
-  if(!config?.enabled)return null;
+  if(!enabled || !config)return null;
   if(token)return <ReviewOverlay host={host} site={{environmentId:config.environment.id,position,hidden}} onHiddenChange={changeHidden} onPositionChange={changePosition} environment={config.environment} transport={transport} onOpenDashboard={openDashboard} logoUrl={`${api}/brand/reporty-symbol.svg`} requestedReport={requestedReport} reportsRevision={reportsRevision} pinSelection={pinSelection} onOpenReport={playground?.openReport} captureScreenshot={playground?.captureScreenshot} />;
   const top = position.startsWith('top'), left = position.endsWith('left');
   return <div role={sessionStarting ? 'status' : undefined} aria-label={sessionStarting ? 'Caricamento pannello segnalazioni' : undefined} style={{ [top ? 'top' : 'bottom']: 24, [left ? 'left' : 'right']: 24 }} className="pointer-events-auto fixed flex items-center gap-1 rounded-full border bg-background p-1.5 shadow-xl">{sessionStarting ? <><Skeleton className="size-9 rounded-lg" /><Skeleton className="size-10 rounded-full" /></> : <Button size="icon" variant="ghost" aria-label="Riprova ad aprire le segnalazioni" onClick={() => setSessionAttempt(value => value + 1)}><Menu className="size-5" /></Button>}</div>;
 }
-if(key && !document.getElementById('reporty-overlay') && !document.getElementById('reporty-widget')) {
+if(key && !document.getElementById('reporty-widget')) {
   host.style.cssText='all:initial!important;display:block!important;position:fixed!important;inset:0!important;z-index:2147483647!important;pointer-events:none!important;font:14px/1.5 system-ui,sans-serif!important';
   document.documentElement.append(host);
   const shadow=host.attachShadow({mode:'closed'}),style=document.createElement('style'),mount=document.createElement('div');

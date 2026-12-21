@@ -12,6 +12,8 @@ Monorepo npm workspaces per segnalare fix su siti e app web.
 
 Nella modale, **Apri dashboard** compare accanto alla campanella quando la sessione ha già un nome. Il nome viene salvato alla prima creazione, risposta o modifica. Per gli sviluppatori collegati all’estensione vale l’identità Google esistente.
 
+Se sul sito sono presenti sia lo script sia l’estensione, ha precedenza l’estensione collegata e attiva per lo stesso ambiente, indipendentemente dall’ordine di caricamento. In assenza di quel collegamento viene mostrato il widget abilitato. Il pulsante usa il nome e i permessi della sessione del pannello visibile. Dopo un aggiornamento dell’estensione caricata da cartella, premere **Ricarica** in `chrome://extensions` o `edge://extensions`, poi aggiornare il sito. Il solo aggiornamento della pagina può lasciare in esecuzione la versione precedente in background e produrre l’errore «Popup required».
+
 Il pulsante apre `/preview` in una nuova scheda senza chiedere il login. La vista raccoglie le segnalazioni di tutte le pagine del solo ambiente corrente, senza sidebar o navigazione verso altri progetti. In **Tabella** e **Kanban** sono disponibili ricerca, filtri, dettagli, screenshot, download, risposte con allegati e modifiche di stato e priorità. La tabella permette anche modifiche in blocco. Solo widget e sviluppatori possono modificare la descrizione. Nessuno può creare o eliminare segnalazioni dall’anteprima.
 
 Il codice di apertura è monouso e scade dopo 60 secondi. L’indirizzo finale e i link copiati ai dettagli funzionano solo con la sessione di anteprima nello stesso browser. L’accesso dura al massimo 24 ore e richiede che la sessione di origine sia ancora valida. Per riaprire l’anteprima usare di nuovo il pulsante.
